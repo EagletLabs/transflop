@@ -21,6 +21,10 @@ fn revision(dir: &Path) -> std::io::Result<Revision> {
             files.push((entry.file_name(), meta.modified()?, meta.len()));
         }
     }
+    // An empty optional ConfigMap can still have a ..data symlink and its backing directory.
+    if files.len() == 1 && files[0].0 == "..data" {
+        files.clear();
+    }
     files.sort();
     Ok(files)
 }

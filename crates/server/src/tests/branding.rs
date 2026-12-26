@@ -96,3 +96,33 @@ fn empty_mount_can_be_installed_updated_and_removed() {
     fs::remove_file(path).unwrap();
     assert!(!read().custom);
 }
+
+#[test]
+fn optional_configmap_can_start_and_end_with_an_empty_projection() {
+    use std::os::unix::fs::symlink;
+    let dir = Scratch::new();
+    let data = dir.0.join("..data");
+    let manifest = dir.0.join("branding.json");
+    for name in ["..empty", "..first", "..second"] {
+        fs::create_dir(dir.0.join(name)).unwrap();
+    }
+    let project = |name| {
+        let next = dir.0.join("..next");
+        symlink(name, &next).unwrap();
+        fs::rename(next, &data).unwrap();
+    };
+    project("..empty");
+    let server = serve(&[("BRANDING_DIR", dir.0.to_str().unwrap())]);
+    let read = || -> Bundle { server.get("/branding.json").json() };
+    assert!(!read().custom);
+    fs::write(dir.0.join("..first/branding.json"), r#"{"name":"Cloudpost"}"#).unwrap();
+    fs::write(dir.0.join("..second/branding.json"), r#"{"name":"Post"}"#).unwrap();
+    project("..first");
+    symlink("..data/branding.json", &manifest).unwrap();
+    assert_eq!(read().brand.name, "Cloudpost");
+    project("..second");
+    assert_eq!(read().brand.name, "Post");
+    project("..empty");
+    fs::remove_file(manifest).unwrap();
+    assert!(!read().custom);
+}
