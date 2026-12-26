@@ -1,0 +1,82 @@
+use super::*;
+use crate::branding::Branding;
+use std::fs;
+use transflop_shared::branding::Bundle;
+
+#[test]
+fn the_default_install_has_no_external_links_or_assets() {
+    let server = serve(&[]);
+    let package: Bundle = server.get("/branding.json").json();
+    assert_eq!(package.brand.name, "Transflop");
+    assert!(package.assets.is_empty());
+    assert!(package.brand.shortcuts.is_empty() && package.brand.menu.is_empty());
+    assert!(package.brand.logo.is_none() && package.brand.font.is_none());
+    assert_eq!(
+        server.get("/favicon.ico").header("Content-Type"),
+        ["image/svg+xml"]
+    );
+    assert!(String::from_utf8_lossy(&server.get("/").body).contains("<title>Transflop</title>"));
+}
+
+#[test]
+fn only_declared_assets_are_served_and_restart_changes_the_page() {
+    let dir = Scratch::new();
+    let path = dir.0.join("branding.json");
+    let settings = [("BRANDING_DIR", dir.0.to_str().unwrap())];
+    fs::write(&path, r##"{
+        "name":"A & B","accent":"#004488","logo":"logo.png",
+        "menu":[{"label":{"en":"News","nl":"Nieuws"},"url":"https://news.example.org","icon":"logo.png"}]
+    }"##).unwrap();
+    let img = image::RgbaImage::new(8, 8);
+    img.save(dir.0.join("logo.png")).unwrap();
+    fs::write(dir.0.join("private.txt"), "not a public asset").unwrap();
+    let s = serve(&settings);
+    let response = s.get("/branding.json");
+    let package: Bundle = response.json();
+    assert_eq!(response.header("Cache-Control"), ["no-store"]);
+    assert_eq!(package.brand.menu[0].label.nl, "Nieuws");
+    assert_eq!(package.assets.len(), 1);
+    assert_eq!(
+        package.bytes("logo.png").unwrap(),
+        fs::read(dir.0.join("logo.png")).unwrap()
+    );
+    assert_eq!(s.get("/private.txt").status, 404);
+    assert_eq!(s.get("/branding/private.txt").status, 404);
+    let first = s.get("/ask/example");
+    assert!(String::from_utf8_lossy(&first.body).contains("<title>A &amp; B</title>"));
+    let headers = [("If-None-Match", first.header("ETag")[0])];
+    assert_eq!(s.ask("GET", "/", &headers, b"").status, 304);
+    fs::write(&path, r#"{"name":"Next"}"#).unwrap();
+    let restarted = serve_on(s.data.clone(), &settings);
+    let next = restarted.ask("GET", "/", &headers, b"");
+    assert_eq!(next.status, 200);
+    assert!(String::from_utf8_lossy(&next.body).contains("<title>Next</title>"));
+}
+
+#[test]
+fn invalid_packages_stop_startup() {
+    let dir = Scratch::new();
+    let load = || Branding::load(Some(&dir.0));
+    assert!(load().is_err());
+    for bad in [
+        r#"{"title":"unknown"}"#,
+        r#"{"name":"bad\nname"}"#,
+        r#"{"accent":"red"}"#,
+        r#"{"font":"../file.ttf"}"#,
+        r#"{"logo":"bad.png"}"#,
+        r#"{"logo":"/tmp/test.png"}"#,
+        r#"{"logo":"outside.png"}"#,
+        r#"{"menu":[{"label":{"en":"Link","nl":"Link"},"url":"javascript:alert(1)"}]}"#,
+        r#"{"shortcuts":[{"label":{"en":"Link","nl":"Link"},"url":"https://user:pass@example.com/"}]}"#,
+    ] {
+        fs::write(dir.0.join("branding.json"), bad).unwrap();
+        fs::write(dir.0.join("bad.png"), b"broken").unwrap();
+        assert!(load().is_err(), "{bad}");
+    }
+    let outside = Scratch::new();
+    let file = outside.0.join("valid.png");
+    image::RgbaImage::new(1, 1).save(&file).unwrap();
+    std::os::unix::fs::symlink(&file, dir.0.join("outside.png")).unwrap();
+    fs::write(dir.0.join("branding.json"), r#"{"logo":"outside.png"}"#).unwrap();
+    assert!(load().is_err());
+}

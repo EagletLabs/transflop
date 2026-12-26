@@ -1,0 +1,10 @@
+# Only what the image is built from goes to the builder.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+!vendor/
+!assets/
+!scripts/web.sh
+!docs/LICENSE-PsiTransfer.txt
+!LICENSE

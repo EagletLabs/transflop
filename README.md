@@ -1,0 +1,62 @@
+# Transflop
+
+Transflop is a self-hosted service for sharing files, sending one-time notes and requesting uploads by link.
+Senders sign in with OpenID Connect. They can choose who can open a link, set an expiry, add a password
+and limit downloads.
+
+The Rust server stores data in a single directory and [encrypts it at rest](docs/ENCRYPTION.md).
+The browser runs an egui client compiled to WebAssembly. Both ship in one image. No database is required.
+
+[Configuration](docs/CONFIGURATION.md) · [Branding and app menu](docs/BRANDING.md) · [API](docs/API.md)
+
+## Trying it
+
+```sh
+docker build -t transflop .
+docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin transflop
+```
+
+Open http://localhost:8080. **Local testing only.** Everyone who can reach this instance is an admin and its key is stored beside the data.
+
+## Running it
+
+Configure an OpenID Connect provider and generate a key once. **Keep a separate backup of the key.**
+Losing it makes stored data unreadable.
+
+```sh
+# Grant user 10001 or group 0 read access to the key and client secret.
+# Run this only for a new installation.
+openssl rand -base64 32 > /etc/transflop/encryption-key
+docker run -d -p 8080:8080 -v transfer-data:/data -v /etc/transflop:/run/transfer:ro \
+  -e TRANSFER_ENCRYPTION_KEY_FILE=/run/transfer/encryption-key \
+  -e TRANSFER_PUBLIC_URL=https://transfer.example.com \
+  -e TRANSFER_OIDC_ISSUER=https://idp.example.com \
+  -e TRANSFER_OIDC_CLIENT_ID=transflop \
+  -e TRANSFER_OIDC_CLIENT_SECRET_FILE=/run/transfer/oidc-client-secret \
+  -e TRANSFER_ADMIN_GROUP=transfer-admins \
+  transflop
+```
+
+Use an HTTPS reverse proxy. See the [configuration guide](docs/CONFIGURATION.md) for the OIDC callback URL and production settings.
+
+## Working on it
+
+Install Rust 1.95, then run `rustup target add wasm32-unknown-unknown` and `cargo install --locked wasm-bindgen-cli@0.2.130`.
+
+```sh
+scripts/web.sh                              # the page, into target/web (`scripts/web.sh dev` builds faster)
+TRANSFER_DEV_USER=sam:admin TRANSFER_ADDR=127.0.0.1:8080 cargo run -p transflop-server   # files in ./data
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p transflop-web --target wasm32-unknown-unknown -- -D warnings
+```
+
+The Dutch and English UI strings live in [crates/web/lang](crates/web/lang).
+Run `sh ci/try-image.sh transflop` with Docker, curl and bsdtar to test the image locally.
+GitHub Actions runs the Rust checks and container tests on pushes and pull requests.
+
+## License
+
+Transflop is licensed under [Apache 2.0](LICENSE). It includes UI elements and wording derived from
+[PsiTransfer](https://github.com/psi-4ward/psitransfer) under its [BSD license](docs/LICENSE-PsiTransfer.txt).
+See [font licenses](assets/fonts) and the [modified tiny_http library](vendor/tiny_http) for third-party notices.

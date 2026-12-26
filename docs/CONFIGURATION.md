@@ -1,0 +1,179 @@
+# Settings
+
+All from the environment. A value that can't be read stops the start and says why, and so does a setting of the version
+before that no longer exists. Sizes are bytes, times seconds. An empty value is the same as none.
+
+## Needed
+
+The server doesn't start without a key and a way to sign in.
+
+| Variable | What it is |
+| --- | --- |
+| `TRANSFER_ENCRYPTION_KEY_FILE` | A file with the master key: 32 random bytes as base64 (`openssl rand -base64 32`). **Losing it loses everything**: keep a copy elsewhere. What it does, and how to change it: [ENCRYPTION.md](ENCRYPTION.md). |
+| `TRANSFER_PUBLIC_URL` | Where people reach the server, like `https://transfer.example.com`. Without a path. |
+| `TRANSFER_OIDC_ISSUER` | The sign-in provider (OpenID Connect), exactly as it names itself in `<issuer>/.well-known/openid-configuration`. `https://`, or `http://` on this computer itself. |
+| `TRANSFER_OIDC_CLIENT_ID` | What this server is called there. |
+| `TRANSFER_OIDC_CLIENT_SECRET` | Its secret. Better in a file: `TRANSFER_OIDC_CLIENT_SECRET_FILE`. |
+
+## Branding
+
+Set `TRANSFER_BRANDING_DIR` to a directory containing `branding.json` and optional assets.
+See [branding and app menu](BRANDING.md) for the schema, limits and a Docker example.
+
+## Signing in
+
+| Variable | Without it | What it does |
+| --- | --- | --- |
+| `TRANSFER_ADMIN_GROUP` | nobody is an admin | Whoever has this group in the claim `groups` is an admin, from their next sign-in on. |
+| `TRANSFER_OIDC_LOGIN_CLAIM` | `preferred_username` | The claim with someone's login name. Transfers can be for people by that name or their e-mail address. When it isn't there, the e-mail address is used, and else the subject. |
+| `TRANSFER_OIDC_TRUST_EMAIL` | `false` | An e-mail address counts only when the provider says it was checked: `email_verified` is true. `true`: also when it says nothing about it, as some providers do. **Only where people can't choose their own address.** An address the provider says wasn't checked never counts. |
+| `TRANSFER_OIDC_CA_FILE` | the public CAs | The certificate (PEM) of a private CA that made the provider's certificate. Only that one is trusted then. |
+| `TRANSFER_DEV_USER` | none | **Only for trying and testing.** `sam` or `sam:admin`: everyone who can reach the server is this person. Can't be there together with an issuer. Without a key file the server then makes a key itself, beside the data. |
+
+At the provider the server is a confidential client with `<TRANSFER_PUBLIC_URL>/oidc-callback` as its redirect address.
+It uses the authorization code flow with PKCE, sends its secret in the form, and asks for the scopes
+`openid profile email groups`. At the first sign-in after a start it logs which claims came, by name only.
+
+Someone stays signed in for 12 hours at most, and never longer than the provider's token says. Who is signed in is only in memory:
+after a restart people go by the provider again, which mostly still knows them.
+
+## Sending
+
+| Variable | Without it | What it does |
+| --- | --- | --- |
+| `TRANSFER_RETENTIONS` | `3600,86400,259200,604800,1209600,2419200` (1 hour, 1 day, 3 days, 1 week, 2 weeks, 4 weeks) | How long something can be kept without asking. |
+| `TRANSFER_DEFAULT_RETENTION` | `259200` (3 days) if that is one of those, else the first | What is chosen at first; has to be one of those. |
+| `TRANSFER_LONGER` | `5270400,7862400,31536000` (2 months, 3 months, 1 year) | What can be asked of an admin; each longer than all of `TRANSFER_RETENTIONS`. |
+| `TRANSFER_MAX_FILE_SIZE` | no limit | The largest file. |
+| `TRANSFER_MAX_TRANSFER_SIZE` | no limit | The most one transfer may hold. |
+| `TRANSFER_PER_PERSON` | no limit | The most one person may keep, with what others sent them. Bytes. An admin changes it in the page, for everyone or for one person; who wants more asks for 2 or 4 times as much. |
+| `TRANSFER_REQUIRE_PASSWORD` | `false` | Files and texts need a password. |
+| `TRANSFER_MAIL_TEMPLATE` | the page writes the message, in the language it is read in | What "E-mail" on the page opens in someone's own mail program, for files and texts: a `mailto:` address; `%%URL%%` becomes the link. |
+| `TRANSFER_MAX_PREVIEW_SIZE` | `2097152` (2 MB) | Larger files can't be looked at on the page. |
+
+An admin can change the longest time that needs no asking, and what one person may keep. What they chose is kept with
+the data and goes before these settings from then on.
+
+## E-mail
+
+"E-mail" on the page always opens someone's own mail program, with a message ready to send. Without `TRANSFER_SMTP_HOST`
+that is all there is. With it people can also have the server send a link ("Send directly"; 20 addresses at once, 100 in
+an hour), owners hear that files came in, that a transfer
+was downloaded for the first time and what an admin decided, and admins that something waits for them.
+
+| Variable | Without it | What it does |
+| --- | --- | --- |
+| `TRANSFER_SMTP_HOST` | no e-mail | The mail server. Needs `TRANSFER_MAIL_FROM` and `TRANSFER_PUBLIC_URL`. |
+| `TRANSFER_SMTP_TLS` | `starttls` | `starttls`, `implicit` (encrypted from the first byte), or `none`. With `starttls` nothing is sent when the server can't encrypt. |
+| `TRANSFER_SMTP_PORT` | `587`; `465` with `implicit`, `25` with `none` | Its port. |
+| `TRANSFER_SMTP_USER`, `TRANSFER_SMTP_PASSWORD` | no login | Better in a file: `TRANSFER_SMTP_PASSWORD_FILE`. Not together with `none`. |
+| `TRANSFER_SMTP_CA_FILE` | the public CAs | The certificate (PEM) of a private CA that made the mail server's. Only that one is trusted then. |
+| `TRANSFER_MAIL_FROM` | | The sender: `transfer@example.com`, or `Transflop <transfer@example.com>`. |
+| `TRANSFER_MAIL_DOMAINS` | every domain | **Where mail may go**: `example.com,example.org`. Exactly these: a subdomain has to be named too. Goes for every mail, notices too. |
+| `TRANSFER_MAIL_ADMINS` | nobody | Addresses, with commas, that hear about requests an admin has to decide on. |
+
+An admin can change the domains, and turn e-mail off, in the page; from then on `TRANSFER_MAIL_DOMAINS` no longer counts.
+A password is never in a mail, and neither are the title and message of something that has one.
+
+## The directory
+
+With an LDAP directory (Active Directory, OpenLDAP) a sender chooses who can open something from a list of names, and only
+that person can. Without it names are typed, and compared with what the sign-in provider says of someone.
+
+| Variable | Without it | What it does |
+| --- | --- | --- |
+| `TRANSFER_LDAP_ADDRESS` | no directory | `ldaps://directory.example.com`, or `ldap://directory.example.com:389` with StartTLS. Needs `TRANSFER_LDAP_BASE`. |
+| `TRANSFER_LDAP_STARTTLS` | `true` | With `ldap://`: goes on with TLS before anything else is said, or not at all. `false` only for a directory on this computer itself. |
+| `TRANSFER_LDAP_CA_CERT` | the public CAs | The certificate (PEM) of a private CA that made the directory's. Only that one is trusted then. |
+| `TRANSFER_LDAP_BIND_DN`, `TRANSFER_LDAP_BIND_PASSWORD` | anonymous | The account that looks people up; reading is all it needs. Better in a file: `TRANSFER_LDAP_BIND_PASSWORD_FILE`. |
+| `TRANSFER_LDAP_BASE` | | Where people are: `OU=People,DC=example,DC=com`. |
+| `TRANSFER_LDAP_FILTER` | `(objectClass=person)` | Who of them can be chosen. For Active Directory, without accounts that are switched off: `(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))`. |
+| `TRANSFER_LDAP_ID_ATTRIBUTE` | `entryUUID` | What never changes and is never used again. Active Directory: `objectGUID`. **Changing it later shuts out everyone who was chosen before.** |
+| `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | The name that is shown. Active Directory: `displayName`. |
+| `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
+
+The names are those of Fileflop, with `TRANSFER_` in front, except that its filter has a `{name}` in it and this one hasn't.
+
+- At the start the server looks someone up, and logs whether that worked. It starts either way.
+- What is kept is the directory's id of someone. Another name or address changes nothing, and whoever gets their old one
+  can't open it.
+- People are looked up when they sign in. Who isn't in the directory, or is found twice, comes in as well, but can't open
+  what is for people chosen in it. Someone who is taken out of the directory keeps what they are signed in for: until the
+  provider's sign-in ends, 12 hours at most.
+- When the directory is away people can sign in, and send to everyone with the link. Choosing someone waits until it is
+  back, and so does opening what was sent by name for who signed in meanwhile.
+- What was sent to typed names before there was a directory stays as it was.
+- A version from before the directory can't read a transfer for people chosen in it, and leaves it alone.
+
+## The server
+
+| Variable | Without it | What it does |
+| --- | --- | --- |
+| `TRANSFER_DATA` | `data` (image: `/data`) | The folder with everything that was sent. One server at a time. |
+| `TRANSFER_ADDR` | `0.0.0.0:8080` | Where it listens. |
+| `TRANSFER_WEB` | `target/web` (image: set) | The folder with the page. |
+| `TRANSFER_MIN_FREE` | `1073741824` (1 GB) | What stays free on the disk; uploads that need it are refused. |
+| `TRANSFER_LOG_DAYS` | `184` | How many days the log for admins (who did what) goes back: six months. What is older is deleted. |
+| `TRANSFER_TRUST_PROXY` | `false` | Take a visitor's address from the last one in `X-Forwarded-For`. **Set it to `true` behind a proxy**, and only there: requests at once (128 for each visitor), wrong passwords and sign-ins that were begun are counted by that address. Without it everyone behind the proxy is one visitor. |
+| `TRANSFER_UPLOADED_WEBHOOK` | none | An address told about each file sent ([API.md](API.md#webhooks)). |
+| `TRANSFER_DOWNLOADED_WEBHOOK` | none | An address told about each download. |
+| `TRANSFER_ENCRYPTION_OLD_KEY_FILE` | none | The key of before, while the master key is being changed ([ENCRYPTION.md](ENCRYPTION.md#changing-the-master-key)). |
+
+## OpenTelemetry
+
+The server can send its logs to an OpenTelemetry collector: OTLP over HTTP, as JSON, to `<address>/v1/logs`. It uses
+OpenTelemetry's own variables. Without an address nothing goes out. No traces and no metrics.
+
+| Variable | Without it | What it does |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | nothing goes out | The collector: `http://collector:4318`. `/v1/logs` is added. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | none | `Authorization=Bearer%20…`, with commas between several. Better in a file: `OTEL_EXPORTER_OTLP_HEADERS_FILE`. |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE` | the public CAs | The certificate (PEM) of a private CA that made the collector's. Only that one is trusted then. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/json` | Nothing else is possible: with another value the server doesn't start. |
+| `OTEL_SERVICE_NAME` | `transflop` | What the lines are filed under. |
+| `OTEL_RESOURCE_ATTRIBUTES` | none | More to say about this server: `deployment.environment=lab,team=x`. |
+| `OTEL_SDK_DISABLED`, `OTEL_LOGS_EXPORTER` | | `true` and `none` switch it off. |
+
+The address, headers, certificate and protocol can also be given for logs alone (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and
+so on; that address is used as it is).
+
+Two kinds of lines are sent:
+
+- **What the server says**, the same as on stderr, with a severity. When the collector stays away they are tried for a
+  while and then dropped. stderr has them all.
+- **The log of who did what**, the one admins see. These have `event.dataset` = `transflop.audit`, `event.action`
+  (`signed_in`, `sent`, `downloaded`, …), `user.name` (not for someone who isn't signed in), `transflop.event.what`
+  (the title, or what was changed) and `transflop.event.number`. They wait on the disk until the collector takes
+  them, also over a restart. The first time everything in the log is sent, with the time it happened. Now and then one can
+  arrive twice, with the same number.
+
+**On the disk that log is encrypted; what is sent isn't.** Names and titles can be read by who can read the collector's
+lines: use `https://`, or a network that is trusted. Links, passwords, messages and names of files are never in it.
+
+To send everything once more, take away the file `otel` in the data folder while the server is stopped.
+
+## Files that hold a secret
+
+Secrets in files are read once, at the start: after a change the server has to be started again.
+
+## Behind a proxy
+
+- In use it belongs behind one that does https: the page sends passwords.
+- Files go up in pieces of 5 MB: let it pass bodies of at least 6 MB (`client_max_body_size 6m` in nginx).
+- Have it send `X-Forwarded-Proto`: over https all cookies are then marked so.
+- `GET /healthz` answers when it's up; `transflop --health` asks that from inside the container.
+
+## From the version before
+
+These no longer exist, and stop the start:
+
+| Was | Now |
+| --- | --- |
+| `TRANSFER_UPLOAD_PASSWORD` (`_FILE`) | Who sends signs in. |
+| `TRANSFER_ADMIN_PASSWORD` (`_FILE`) | `TRANSFER_ADMIN_GROUP` |
+| `TRANSFER_MAX_AGE` | The longest of `TRANSFER_RETENTIONS`, and `TRANSFER_LONGER` |
+| `one-time` in `TRANSFER_RETENTIONS` | The sender chooses how many times each file can be downloaded. |
+
+Transfers of that version can't be opened by this one. They stay in the data folder as they were (not encrypted) until
+their time is over, a week at most, and work again when the version before is started on it in that time. An admin can have them
+kept: Limits, "Clean up old files". The server says at the start how many there are, and so does the Admin page.

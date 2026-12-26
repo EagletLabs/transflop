@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex,nofollow">
+<title>{brand}</title>
+<link rel="icon" href="/favicon.ico?v=page">
+<!-- Both fetched at once, not one after the other. "?v=page": the server puts this version's mark there. -->
+<link rel="modulepreload" href="/transflop_web.js?v=page">
+<link rel="preload" href="/transflop_web_bg.wasm?v=page" as="fetch" type="application/wasm" crossorigin>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f5f8fb; }
+  canvas#page { position: absolute; inset: 0; width: 100%; height: 100%; outline: none; }
+  #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+             font: 15px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif; color: #52677a; padding: 24px; }
+</style>
+</head>
+<body>
+<canvas id="page"></canvas>
+<div id="loading"><span id="loading-text">{brand} wordt geladen…</span>
+  <noscript>{brand} heeft JavaScript nodig. Zet JavaScript aan in deze browser.</noscript></div>
+<script type="module" src="/start.js?v=page"></script>
+</body>
+</html>

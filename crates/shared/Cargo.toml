@@ -1,0 +1,11 @@
+[package]
+name = "transflop-shared"
+description = "What Transflop's server and page say to each other"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+base64 = "0.22"

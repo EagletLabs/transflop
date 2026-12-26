@@ -1,0 +1,15 @@
+{
+  "name": "Cloudpost",
+  "accent": "#37458f",
+  "hover": "#2d3977",
+  "bar_hover": "#242e61",
+  "home": { "en": "Share", "nl": "Delen" },
+  "menu_label": { "en": "Tools", "nl": "Diensten" },
+  "shortcuts": [
+    { "label": { "en": "Help", "nl": "Hulp" }, "url": "https://help.example.org/" }
+  ],
+  "menu": [
+    { "label": { "en": "Portal", "nl": "Portaal" }, "url": "https://portal.example.org/" },
+    { "label": { "en": "Docs", "nl": "Handleiding" }, "url": "https://docs.example.org/" }
+  ]
+}

@@ -1,0 +1,49 @@
+[package]
+name = "transflop-server"
+description = "Transflop's server: the transfers, the API and the page it serves"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "transflop"
+path = "src/main.rs"
+
+[dependencies]
+transflop-shared.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The web server: blocking, one thread per request.
+tiny_http = "0.12"
+argon2 = "0.5"
+getrandom = "0.3"
+sha2 = "0.10"
+# "Download everything" as zip or tar.gz, written while it is sent.
+zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+# How much room the data folder's disk has.
+rustix = { version = "1", features = ["fs", "process"] }
+# The webhooks.
+# What is on the disk is sealed (sealed.rs).
+# (zeroize: the keys it holds are wiped when dropped.)
+aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+zeroize = "1"
+base64 = "0.22"
+# A sign-in provider whose certificate a private CA made. (ureq brings the same.)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "0.26"
+# E-mail. (Not its defaults: those bring OpenSSL. Of rustls the same ring as above.)
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "pool", "smtp-transport", "rustls-tls"] }
+# The directory (LDAP), with the same ring as above. (Of its own runtime there is only what one request needs.)
+ldap3 = { version = "0.12", default-features = false, features = ["sync", "tls-rustls-ring"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+
+url = "2"
+ttf-parser = "0.25"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+# A certificate of a private CA, made in the test of the sign-in provider's.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

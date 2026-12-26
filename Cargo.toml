@@ -1,0 +1,35 @@
+[workspace]
+members = ["crates/shared", "crates/server", "crates/web"]
+resolver = "2"
+exclude = ["vendor"]
+
+# (vendor/tiny_http/README.md says what was changed, and why.)
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
+
+[workspace.package]
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+transflop-shared = { path = "crates/shared" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Debug builds: the libraries optimised, so drawing and password hashing stay fast.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 2
+
+# The page is downloaded by every browser: smaller is faster.
+[profile.page]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

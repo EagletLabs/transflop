@@ -1,0 +1,354 @@
+//! The directory (LDAP: Active Directory, OpenLDAP) of the people something can be sent to by name. A sender chooses
+//! someone in it, and what is kept is the directory's own id of them: that stays the same when they get another name or
+//! address, and nobody else ever has it. Who signs in is looked up in it once, by a claim of the sign-in provider.
+//! Nobody's password goes there: it is asked as an account that may read.
+//!
+//! What went wrong is logged in fixed words: never what was searched for, nor the directory's own words.
+
+use crate::config::Ldap;
+use crate::store::{lock, now, seen};
+use crate::users::Place;
+use transflop_shared::api::{Colleague, Colleagues, Whom, LEAST_SEARCHED};
+use transflop_shared::Why;
+use ldap3::{LdapConn, LdapConnSettings, LdapError, Scope, SearchEntry, SearchOptions};
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Each step: connecting (with TLS), signing in, searching.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// Nobody asks it again for so long after it couldn't be reached.
+const REST: u64 = if cfg!(test) { 1 } else { 10 };
+/// People shown at once.
+const MOST_SHOWN: usize = 6;
+const MOST_SEARCHED: usize = 100;
+/// Searches of one person in a minute, and of everyone at the same moment.
+const MOST_A_MINUTE: u32 = 120;
+const MOST_AT_ONCE: usize = 16;
+/// Letters of a name, address or department.
+const MOST_SHOWN_WORDS: usize = 200;
+const MAIL: &str = "mail";
+const DEPARTMENT: &str = "department";
+/// Where login names are, besides the attribute that signing in goes by. (One a directory doesn't have finds nobody.)
+const LOGINS: [&str; 2] = ["uid", "sAMAccountName"];
+
+pub struct Directory {
+    to: Ldap,
+    tls: Arc<rustls::ClientConfig>,
+    /// Not asked before this moment, because it couldn't be reached.
+    rests: Mutex<u64>,
+    /// By person: the minute, and how many searches were in it.
+    asked: Mutex<HashMap<String, (u64, u32)>>,
+    busy: AtomicUsize,
+}
+
+/// For in a filter: every letter that means something there as `\2a` (RFC 4515).
+fn escaped(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars() {
+        match c {
+            '*' | '(' | ')' | '\\' | '\0' => out += &format!("\\{:02x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn is_attribute(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn is_this_computer(host: &str) -> bool {
+    host == "localhost" || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The host of "ldaps://host:636", and whether it is TLS from the first byte.
+fn parts(address: &str) -> Option<(bool, &str)> {
+    let (tls, rest) = match (address.strip_prefix("ldaps://"), address.strip_prefix("ldap://")) {
+        (Some(rest), _) => (true, rest),
+        (_, Some(rest)) => (false, rest),
+        _ => return None,
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, Some(port)),
+        _ => (rest, None),
+    };
+    let right = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0)) && !host.is_empty() && !host.contains(['/', '?', '#', '@', ' ']);
+    right.then_some((tls, host))
+}
+
+fn shown(text: &str) -> String {
+    text.trim().chars().filter(|c| seen(*c)).take(MOST_SHOWN_WORDS).collect()
+}
+
+/// What `connect` can say of it without the library's own words.
+fn failure(e: &LdapError) -> &'static str {
+    let mut next: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(e) = next {
+        let inner = e.downcast_ref::<std::io::Error>().and_then(|io| io.get_ref()).and_then(|i| i.downcast_ref::<rustls::Error>());
+        if let Some(rustls::Error::InvalidCertificate(_)) = inner.or_else(|| e.downcast_ref::<rustls::Error>()) {
+            return "its certificate isn't trusted, has expired or is for another name (TRANSFER_LDAP_CA_CERT)";
+        }
+        next = e.source();
+    }
+    match e {
+        LdapError::Timeout { .. } => "it doesn't answer in time",
+        LdapError::LdapResult { .. } => "it doesn't go on with TLS (TRANSFER_LDAP_STARTTLS)",
+        _ => "it can't be reached, or not with TLS",
+    }
+}
+
+/// Signed in at the directory, for a few questions.
+struct Asking<'a> {
+    of: &'a Directory,
+    conn: LdapConn,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        let _ = self.conn.with_timeout(PATIENCE).unbind();
+    }
+}
+
+impl Asking<'_> {
+    /// Those this finds among who can be chosen, `most` at most; and whether there are more.
+    fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Colleague>, bool), &'static str> {
+        let to = &self.of.to;
+        let filter = format!("(&{}{filter})", to.filter);
+        let options = SearchOptions::new().sizelimit(most as i32 + 1).timelimit(PATIENCE.as_secs() as i32);
+        let attributes = vec![to.id_attribute.as_str(), &to.name_attribute, &to.join_attribute, MAIL, DEPARTMENT];
+        let found = self.conn.with_search_options(options).with_timeout(PATIENCE).search(&to.base, Scope::Subtree, &filter, attributes);
+        let ldap3::SearchResult(entries, result) = found.map_err(|e| failure(&e))?;
+        // (4: there are more than were asked for. 3: it took too long; what came may not be all.)
+        match result.rc {
+            0 | 4 => {}
+            3 => return Err("a search takes too long"),
+            32 => return Err("TRANSFER_LDAP_BASE isn't in it"),
+            _ => return Err("it refuses to search"),
+        }
+        let more = result.rc == 4 || entries.len() > most;
+        // (The library panics on an answer that is no answer.)
+        let mut people: Vec<Colleague> = entries.into_iter().filter_map(|raw| catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(raw))).ok()).filter_map(|e| self.of.colleague(&e)).collect();
+        people.truncate(most);
+        Ok((people, more))
+    }
+
+    /// The only one with this value in one of these attributes.
+    fn only(&mut self, attributes: &[&str], value: &str) -> Result<Option<Colleague>, &'static str> {
+        let value = escaped(value);
+        let any: String = attributes.iter().map(|a| format!("({a}={value})")).collect();
+        self.one(&format!("(|{any})"))
+    }
+
+    fn one(&mut self, filter: &str) -> Result<Option<Colleague>, &'static str> {
+        let (mut people, more) = self.find(filter, 1)?;
+        Ok(people.pop().filter(|_| !more))
+    }
+
+    fn by_id(&mut self, id: &str) -> Result<Option<Colleague>, &'static str> {
+        let attribute = &self.of.to.id_attribute;
+        let Some(hex) = id.strip_prefix(&format!("{}:", attribute.to_lowercase())) else { return Ok(None) };
+        if hex.is_empty() || hex.len() > 512 || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let bytes: String = hex.as_bytes().chunks(2).map(|two| format!("\\{}{}", two[0] as char, two[1] as char)).collect();
+        // (It has to come back as the same id: an attribute that ignores capitals would find another.)
+        Ok(self.one(&format!("({attribute}={bytes})"))?.filter(|c| c.id == id))
+    }
+}
+
+impl Directory {
+    pub fn new(to: Ldap) -> Result<Directory, String> {
+        let (tls, host) = parts(&to.address).ok_or("TRANSFER_LDAP_ADDRESS must be like ldaps://directory.example.com or ldap://directory.example.com:389")?;
+        if !tls && !to.starttls && !is_this_computer(host) {
+            return Err("TRANSFER_LDAP_STARTTLS can only be false for a directory on this computer: a password goes there".into());
+        }
+        if !to.filter.starts_with('(') || ldap3::parse_filter(&to.filter).is_err() {
+            return Err("TRANSFER_LDAP_FILTER must be a filter, like (objectClass=person)".into());
+        }
+        for (name, a) in [("ID", &to.id_attribute), ("NAME", &to.name_attribute), ("JOIN", &to.join_attribute)] {
+            if !is_attribute(a) {
+                return Err(format!("TRANSFER_LDAP_{name}_ATTRIBUTE must be the name of an attribute"));
+            }
+        }
+        let tls = match &to.ca_file {
+            Some(file) => {
+                let bad = |e: String| format!("TRANSFER_LDAP_CA_CERT: {} can't be used: {e}", file.display());
+                crate::oidc::trusting(&std::fs::read(file).map_err(|e| bad(e.to_string()))?).map_err(bad)?
+            }
+            None => crate::oidc::public()?,
+        };
+        Ok(Directory { to, tls, rests: Mutex::new(0), asked: Default::default(), busy: AtomicUsize::new(0) })
+    }
+
+    /// The claim of the provider that says who someone is in here.
+    pub fn claim(&self) -> &str {
+        &self.to.join_claim
+    }
+
+    fn colleague(&self, e: &SearchEntry) -> Option<Colleague> {
+        let of = |a: &str| e.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map(|(_, v)| v.as_slice()).unwrap_or_default();
+        let bytes = e.bin_attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(&self.to.id_attribute)).map(|(_, v)| v.as_slice()).unwrap_or_default();
+        // (Whether the library takes an id for text depends on the bytes that happen to be in it: always written alike.)
+        let ids: Vec<&[u8]> = of(&self.to.id_attribute).iter().map(|v| v.as_bytes()).chain(bytes.iter().map(|v| v.as_slice())).collect();
+        let [id] = ids[..] else { return None };
+        if id.is_empty() {
+            return None;
+        }
+        let text = |a: &str| of(a).first().map(|v| shown(v)).unwrap_or_default();
+        let mail = text(MAIL);
+        let name = [text(&self.to.name_attribute), mail.clone(), text(&self.to.join_attribute)].into_iter().find(|n| !n.is_empty())?;
+        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        Some(Colleague { id: format!("{}:{hex}", self.to.id_attribute.to_lowercase()), name, mail, department: text(DEPARTMENT) })
+    }
+
+    fn connect(&self) -> Result<Asking<'_>, &'static str> {
+        let tls = self.to.address.starts_with("ldaps://");
+        let settings = LdapConnSettings::new().set_conn_timeout(PATIENCE).set_starttls(!tls && self.to.starttls).set_config(self.tls.clone());
+        let conn = LdapConn::with_settings(settings, &self.to.address).map_err(|e| failure(&e))?;
+        let mut asking = Asking { of: self, conn };
+        if let Some((dn, password)) = &self.to.bind {
+            match asking.conn.with_timeout(PATIENCE).simple_bind(dn, password).map_err(|e| failure(&e))?.rc {
+                0 => {}
+                _ => return Err("it refuses TRANSFER_LDAP_BIND_DN or its password"),
+            }
+        }
+        Ok(asking)
+    }
+
+    /// Asks it something. When it can't be reached that is said once, and for a while nobody waits for it again.
+    fn ask<T>(&self, what: impl FnOnce(&mut Asking) -> Result<T, &'static str>) -> Result<T, Why> {
+        let was = *lock(&self.rests);
+        if was > now() {
+            return Err(Why::NoDirectory);
+        }
+        struct Place<'a>(&'a AtomicUsize);
+        impl Drop for Place<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let place = Place(&self.busy);
+        if self.busy.fetch_add(1, Ordering::SeqCst) >= MOST_AT_ONCE {
+            return Err(Why::NoDirectory);
+        }
+        match self.connect() {
+            Ok(mut asking) => {
+                if std::mem::take(&mut *lock(&self.rests)) > 0 {
+                    info!("the directory can be used again");
+                }
+                // (One search that goes wrong or takes too long is nobody else's trouble.)
+                let done = what(&mut asking);
+                drop(asking);
+                drop(place);
+                done.map_err(|why| {
+                    warning!("the directory didn't answer a question: {why}");
+                    Why::NoDirectory
+                })
+            }
+            Err(why) => {
+                drop(place);
+                if std::mem::replace(&mut *lock(&self.rests), now() + REST) == 0 {
+                    warning!("the directory can't be used: {why}");
+                }
+                Err(Why::NoDirectory)
+            }
+        }
+    }
+
+    /// Whether it works, for the log of a server that just started: someone is found, and found again by their id.
+    pub fn check(&self) -> bool {
+        let found = self.ask(|a| {
+            let some = a.find(&format!("({}=*)", self.to.name_attribute), 1)?.0.pop();
+            Ok(match some {
+                Some(c) => Some(a.by_id(&c.id)?.is_some()),
+                None => None,
+            })
+        });
+        match found {
+            Ok(Some(true)) => info!("the directory works: people in it can be chosen"),
+            Ok(Some(false)) => warning!("the directory answers, but doesn't find someone by TRANSFER_LDAP_ID_ATTRIBUTE: nobody can be chosen"),
+            Ok(None) => warning!("the directory answers, but nobody is in it: look at TRANSFER_LDAP_BASE, _FILTER, _NAME_ATTRIBUTE and _ID_ATTRIBUTE"),
+            // (Said already.)
+            Err(_) => {}
+        }
+        matches!(found, Ok(Some(true)))
+    }
+
+    /// Who in it is called something like this, for this person.
+    pub fn search(&self, who: &str, text: &str) -> Result<Colleagues, Why> {
+        if text.chars().count() < LEAST_SEARCHED || text.chars().count() > MOST_SEARCHED {
+            return Ok(Colleagues::default());
+        }
+        {
+            let (mut asked, minute) = (lock(&self.asked), now() / 60);
+            asked.retain(|_, (at, _)| *at == minute);
+            let (_, n) = asked.entry(who.into()).or_insert((minute, 0));
+            *n += 1;
+            if *n > MOST_A_MINUTE {
+                return Err(Why::TooManyTries);
+            }
+        }
+        // (Every word of a name, in any order: "bakker noor" is there as "Noor Bakker" or "Bakker, Noor".)
+        let name: String = text.split([' ', ',']).filter(|w| !w.is_empty()).map(|w| format!("({}=*{}*)", self.to.name_attribute, escaped(w))).collect();
+        let whole = escaped(text);
+        let others: String = [MAIL, &self.to.join_attribute].iter().chain(&LOGINS).map(|a| format!("({a}={whole}*)")).collect();
+        let name = if name.is_empty() { name } else { format!("(&{name})") };
+        let (mut people, more) = self.ask(|a| a.find(&format!("(|{name}{others})"), MOST_SHOWN))?;
+        people.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mail.to_lowercase()));
+        Ok(Colleagues { people, more })
+    }
+
+    /// Who someone is who signed in, by the value of their claim.
+    pub fn place(&self, value: String) -> Place {
+        match self.ask(|a| a.only(&[&self.to.join_attribute], &value)) {
+            Ok(Some(c)) => Place::Known(c.id),
+            Ok(None) => {
+                info!("someone signed in who isn't in the directory, or is there more than once");
+                Place::None
+            }
+            Err(_) => Place::Unasked(value),
+        }
+    }
+}
+
+/// Looks over who something is for. Everyone new is looked up again: the page can say anything. `before`: who it was
+/// for; they stay as they are.
+pub fn settled(directory: Option<&Directory>, names: Vec<Whom>, before: &[Whom]) -> Result<Vec<Whom>, Why> {
+    let mut out: Vec<Whom> = Vec::new();
+    let mut add = |w: Whom| {
+        if !out.iter().any(|o| o.same(&w)) {
+            out.push(w);
+        }
+    };
+    let had = |w: &Whom| before.iter().find(|b| b.same(w)).cloned();
+    let Some(d) = directory else {
+        for w in names {
+            // (Without a directory nobody can be chosen from it.)
+            let w = had(&w).or(Some(w).filter(|w| matches!(w, Whom::Typed(_)))).ok_or(Why::Bad)?;
+            add(w);
+        }
+        return Ok(out);
+    };
+    if names.iter().all(|w| had(w).is_some()) {
+        names.iter().filter_map(had).for_each(add);
+        return Ok(out);
+    }
+    let all = d.ask(|a| {
+        names
+            .iter()
+            .map(|w| match (had(w), w) {
+                (Some(w), _) => Ok(Some(w)),
+                (None, Whom::Known(c)) => Ok(a.by_id(&c.id)?.map(Whom::Known)),
+                (None, Whom::Typed(t)) => Ok(a.only(&[&d.to.name_attribute, MAIL, &d.to.join_attribute, LOGINS[0], LOGINS[1]], t)?.map(Whom::Known)),
+            })
+            .collect::<Result<Vec<_>, &'static str>>()
+    })?;
+    for w in all {
+        add(w.ok_or(Why::NotKnown)?);
+    }
+    Ok(out)
+}
