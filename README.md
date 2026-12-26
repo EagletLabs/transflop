@@ -16,9 +16,12 @@ fixed theme, custom menu and assets at runtime.
 
 ## Trying it
 
+GitHub Actions builds and tests the [container image](https://github.com/edicorAi/transflop/pkgs/container/transflop)
+on Linux AMD64 and ARM64. A release tag such as `v0.1.0` must match the workspace version in
+`Cargo.toml`. Once all checks pass, the workflow publishes the tested images as `0.1.0` and `latest`.
+
 ```sh
-docker build -t transflop .
-docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin transflop
+docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin ghcr.io/edicorai/transflop:0.1.0
 ```
 
 Open http://localhost:8080. **Local testing only.** Everyone who can reach this instance is an admin and its key is stored beside the data.
@@ -39,7 +42,7 @@ docker run -d -p 8080:8080 -v transfer-data:/data -v /etc/transflop:/run/transfe
   -e TRANSFER_OIDC_CLIENT_ID=transflop \
   -e TRANSFER_OIDC_CLIENT_SECRET_FILE=/run/transfer/oidc-client-secret \
   -e TRANSFER_ADMIN_GROUP=transfer-admins \
-  transflop
+  ghcr.io/edicorai/transflop:0.1.0
 ```
 
 Use an HTTPS reverse proxy. See the [configuration guide](docs/CONFIGURATION.md) for the OIDC callback URL and production settings.
@@ -57,7 +60,7 @@ cargo clippy -p transflop-web --target wasm32-unknown-unknown -- -D warnings
 ```
 
 The Dutch, English, German, French and Spanish UI strings live in [crates/web/lang](crates/web/lang).
-Run `sh ci/try-image.sh transflop` with Docker, curl and bsdtar to test the image locally.
+Run `docker build -t transflop .` and then `sh ci/try-image.sh transflop` with Docker, curl and bsdtar to test the image locally.
 GitHub Actions runs the Rust checks and container tests on pushes and pull requests.
 
 ## License
