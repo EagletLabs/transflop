@@ -30,7 +30,7 @@ pub fn times(v: &View) -> (Vec<Keep>, Vec<Keep>) {
 pub fn by_approval(ui: &mut Ui, v: &View, keep: &mut Keep, free: &[Keep], asks: &[Keep]) -> bool {
     let mut changed = false;
     let mut first = true;
-    for (words, color, times) in [("noApproval", GOOD, free), ("needsApproval", accent(), asks)] {
+    for (words, color, times) in [("noApproval", pal().good, free), ("needsApproval", pal().accent, asks)] {
         if times.is_empty() {
             continue;
         }
@@ -363,7 +363,7 @@ impl Form {
             }
             if wrong {
                 ui.add_space(4.0);
-                text(ui, v.t("names"), font(FINE), BAD);
+                text(ui, v.t("names"), font(FINE), pal().bad);
             } else if names(&self.names).iter().any(|n| n.contains(' ')) {
                 ui.add_space(4.0);
                 fine(ui, v.t("fullName"));
@@ -414,7 +414,7 @@ impl Form {
         let mut picked = None;
         if !list.is_empty() {
             ui.add_space(4.0);
-            egui::Frame::new().fill(WHITE).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(ROUND_SMALL).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+            egui::Frame::new().fill(pal().card).stroke(egui::Stroke::new(1.0, pal().line)).corner_radius(ROUND_SMALL).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (n, c) in list.iter().enumerate() {
                     if person_item(ui, &c.name, &about(c), n == f.at) {
@@ -428,15 +428,15 @@ impl Form {
             text(ui, words, font(FINE), color);
         };
         match &f.got {
-            Some((_, Err(no))) => say(v.said(*no), BAD),
+            Some((_, Err(no))) => say(v.said(*no), pal().bad),
             Some((of, Ok(c))) if *of == text_now => {
                 if c.people.is_empty() {
-                    say(v.t("nobodyFound"), SOFT);
+                    say(v.t("nobodyFound"), pal().soft);
                 } else if c.more {
-                    say(v.t("morePeople"), SOFT);
+                    say(v.t("morePeople"), pal().soft);
                 }
             }
-            _ if wrong => say(v.t("choosePerson"), BAD),
+            _ if wrong => say(v.t("choosePerson"), pal().bad),
             _ => {}
         }
         if entered(ui, &r) {
@@ -554,7 +554,7 @@ mod tests {
                 f.who(ui, &v, "t");
             })
         };
-        for lang in [Lang::Nl, Lang::En] {
+        for lang in Lang::ALL {
             let all = said(lang, 390.0, Ok(two.clone()));
             assert!(all.contains("noor.oud") && all.contains("noor@x.nl") && all.matches("Noor Bakker").count() == 1, "{all}");
         }

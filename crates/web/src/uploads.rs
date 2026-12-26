@@ -931,7 +931,7 @@ fn counted(v: &View, n: usize, one: &str, more: &str) -> String {
 
 /// Bold words, and usual ones after them.
 fn told(ui: &mut Ui, first: &str, rest: &str) {
-    rich(ui, &[(first, bold(USUAL), INK), (" ", font(USUAL), INK), (rest, font(USUAL), INK)]);
+    rich(ui, &[(first, bold(USUAL), pal().ink), (" ", font(USUAL), pal().ink), (rest, font(USUAL), pal().ink)]);
 }
 
 impl Uploads {
@@ -1010,7 +1010,7 @@ fn how_far(ui: &mut Ui, v: &View, s: &mut State) {
         }
     };
     let (part, said) = if whole { (1.0, 100) } else { ((sent as f64 / all.max(1) as f64) as f32, percent(sent, all).min(99)) };
-    let (fill, color) = if whole { (GOOD_PALE, GOOD_DEEP) } else { (PALE, DEEP) };
+    let (fill, color) = if whole { (pal().good_pale, pal().good_deep) } else { (pal().pale, pal().deep) };
     // (On a phone without the speed: every line has to stay one line, or the list below it jumps.)
     let small_screen = phone(ui);
     let (side, large, usual) = if small_screen { (14.0, 25.0, USUAL) } else { (20.0, 32.0, 17.0) };
@@ -1028,7 +1028,7 @@ fn how_far(ui: &mut Ui, v: &View, s: &mut State) {
                 });
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    text(ui, title, bold(usual), if whole { GOOD_DEEP } else { INK });
+                    text(ui, title, bold(usual), if whole { pal().good_deep } else { pal().ink });
                     fine(ui, small);
                 });
             });
@@ -1154,7 +1154,7 @@ fn one_row(ui: &mut Ui, v: &View, s: &mut State, row: &Row, of: &[usize], asked:
     let mut entered_note = false;
     let below = |ui: &mut Ui| {
         if let Some(why) = &why {
-            text(ui, why.as_str(), font(FINE), BAD);
+            text(ui, why.as_str(), font(FINE), pal().bad);
             if changed {
                 ui.add_space(6.0);
                 if Button::new(v.t("send.chooseAgain")).small().show(ui).clicked() {

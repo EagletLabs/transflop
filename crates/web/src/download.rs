@@ -148,7 +148,7 @@ pub fn card<R>(ui: &mut Ui, title: &str, words: &str, buttons: impl FnOnce(&mut 
     middle(ui, 560.0, |ui| {
         sheet(ui, |ui| {
             pad(ui, 28.0, 26.0, |ui| {
-                text(ui, title, house(25.0), DEEP);
+                text(ui, title, house(25.0), pal().deep);
                 ui.add_space(6.0);
                 usual(ui, words);
                 ui.add_space(16.0);
@@ -515,7 +515,7 @@ impl Download {
             }
             if zip.short {
                 ui.add_space(6.0);
-                text(ui, &least, font(FINE), BAD);
+                text(ui, &least, font(FINE), pal().bad);
             }
             pressed || on && entered(ui, &r)
         } else {
@@ -703,7 +703,7 @@ impl Download {
 fn made(ui: &mut Ui, v: &View, m: &mut Made) -> bool {
     let words = |ui: &mut Ui| {
         fine(ui, v.words.with("screens.madeFor", &[&m.file]));
-        text(ui, &m.password, mono(USUAL), INK);
+        text(ui, &m.password, mono(USUAL), pal().ink);
         ui.add_space(4.0);
         strong(ui, v.t("screens.madeOnce"));
     };
@@ -795,8 +795,8 @@ fn look_window(ctx: &Context, v: &View, o: &Opened, p: &mut Peek, long_lines: &m
     let wide = (page.width() - 32.0).min(900.0) - 40.0;
     let high = (page.height() - 200.0).max(120.0);
     let mut turn = None;
-    let frame = egui::Frame::new().fill(WHITE).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(ROUND).inner_margin(20);
-    let r = egui::Modal::new(Id::unique("look")).frame(frame).backdrop_color(INK.gamma_multiply(0.45)).show(ctx, |ui| {
+    let frame = egui::Frame::new().fill(pal().card).stroke(egui::Stroke::new(1.0, pal().line)).corner_radius(ROUND).inner_margin(20);
+    let r = egui::Modal::new(Id::unique("look")).frame(frame).backdrop_color(pal().ink.gamma_multiply(0.45)).show(ctx, |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         ui.set_width(wide);
         sides(
@@ -841,7 +841,7 @@ fn look_window(ctx: &Context, v: &View, o: &Opened, p: &mut Peek, long_lines: &m
             }
             Seen::Text(whole) => {
                 let font = mono(13.0);
-                let letter = ui.painter().layout_no_wrap("m".into(), font.clone(), INK).size().x.max(1.0);
+                let letter = ui.painter().layout_no_wrap("m".into(), font.clone(), pal().ink).size().x.max(1.0);
                 let fits = (((wide - 34.0) / letter) as usize).max(10);
                 let shown = if *long_lines {
                     whole
@@ -851,10 +851,10 @@ fn look_window(ctx: &Context, v: &View, o: &Opened, p: &mut Peek, long_lines: &m
                     }
                     p.broken.as_ref().map(|(_, l)| l).unwrap_or(whole)
                 };
-                egui::Frame::new().fill(GROUND).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(ROUND_SMALL).inner_margin(12).show(ui, |ui| {
+                egui::Frame::new().fill(pal().ground).stroke(egui::Stroke::new(1.0, pal().line)).corner_radius(ROUND_SMALL).inner_margin(12).show(ui, |ui| {
                     egui::ScrollArea::both().max_height(high - 24.0).min_scrolled_height(high - 24.0).auto_shrink([false, true]).show_rows(ui, 19.0, shown.len(), |ui, seen| {
                         for line in &shown[seen] {
-                            ui.add(egui::Label::new(egui::RichText::new(line).font(font.clone()).color(INK).line_height(Some(19.0))).extend());
+                            ui.add(egui::Label::new(egui::RichText::new(line).font(font.clone()).color(pal().ink).line_height(Some(19.0))).extend());
                         }
                     });
                 });
@@ -992,7 +992,7 @@ mod tests {
     fn the_files_as_they_are_shown() {
         let mut long = file("a", "", 0);
         (long.name, long.comment) = ("Een hele lange naam van een bestand die nergens past, op geen enkele breedte.docx".into(), "Bladzijde 3 is nog niet af, de rest wel. ".repeat(4));
-        for lang in [Lang::Nl, Lang::En] {
+        for lang in Lang::ALL {
             for wide in [360.0, 390.0, 728.0, 1400.0] {
                 for (limit, over, open, choice) in [(None, false, Some(true), Choice::Mine), (Some(1), false, Some(true), Choice::Type), (Some(5), false, Some(false), Choice::Make), (None, true, None, Choice::Make)] {
                     let mut o = opened(limit, vec![long.clone(), file("b", "Fotos/2026", 0), file("c", "Fotos", 1)]);

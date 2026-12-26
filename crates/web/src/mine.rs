@@ -447,7 +447,7 @@ impl Mine {
         // (The longest that can be had without asking, else the first to ask for.)
         let usual_one = all.iter().rev().find(|l| !l.ask).or(all.first()).copied()?;
         let mut out = None;
-        egui::Frame::new().fill(GROUND).stroke(Stroke::new(1.0, LINE)).corner_radius(ROUND_SMALL).inner_margin(14).show(ui, |ui| {
+        egui::Frame::new().fill(pal().ground).stroke(Stroke::new(1.0, pal().line)).corner_radius(ROUND_SMALL).inner_margin(14).show(ui, |ui| {
             ui.set_width(ui.available_width());
             strong(ui, v.t("screens.longerTitle"));
             if let Some((keep, Wish::Waiting)) = t.wish {
@@ -485,7 +485,7 @@ impl Mine {
         let all = all.as_deref().unwrap_or_default();
         let now = net::now();
         let shown = [Act::Open, Act::Longer, Act::Change, Act::Clear].map(|a| v.t(words(a)));
-        let letters = |ui: &Ui, words: &str| ui.painter().layout_no_wrap(words.into(), font(FINE), INK).size().x + 24.0;
+        let letters = |ui: &Ui, words: &str| ui.painter().layout_no_wrap(words.into(), font(FINE), pal().ink).size().x + 24.0;
         let widest = shown.iter().map(|w| letters(ui, w)).fold(0.0, f32::max);
         // (As wide on every line, so the columns are straight. 12 between the buttons, and the 10 `sides` keeps free.)
         let wide = (widest + letters(ui, v.t("screens.stop")) + letters(ui, v.t("screens.more")) + 24.0).ceil();
@@ -574,7 +574,7 @@ impl Mine {
                     fine(ui, v.t("screens.link"));
                     let url = v.url(&route(t));
                     let short = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
-                    text(ui, short, bold(USUAL), DEEP);
+                    text(ui, short, bold(USUAL), pal().deep);
                     ui.add_space(8.0);
                     if Button::new(v.t("send.copyLink")).small().show(ui).clicked() {
                         v.copy(url.as_str());
@@ -677,8 +677,8 @@ impl Mine {
     fn storage(&self, ui: &mut Ui, v: &View, s: &mut State, me: &Me) {
         let w = &v.words;
         let [sent, received, rest] = kinds(s.all.as_deref().unwrap_or_default(), |t| t.terms.limit, me.used);
-        let parts = [("screens.roomSent", sent, SKY), ("screens.roomReceived", received, VIOLET), ("screens.roomRest", rest, GREY)];
-        let shown: Vec<_> = parts.into_iter().filter(|(_, n, color)| *n > 0 || *color == SKY).collect();
+        let parts = [("screens.roomSent", sent, pal().sky), ("screens.roomReceived", received, pal().violet), ("screens.roomRest", rest, pal().grey)];
+        let shown: Vec<_> = parts.into_iter().filter(|(_, n, color)| *n > 0 || *color == pal().sky).collect();
         let share = me.most.map(|most| me.used as f64 / most.max(1) as f64);
         let state = &self.state;
         let mut close = false;
@@ -706,7 +706,7 @@ impl Mine {
                         legend(ui, *color, v.t(what), &w.size(*n));
                     }
                     if let Some(most) = me.most {
-                        legend(ui, TRACK, v.t("screens.roomFree"), &w.size(most.saturating_sub(me.used)));
+                        legend(ui, pal().track, v.t("screens.roomFree"), &w.size(most.saturating_sub(me.used)));
                     }
                 };
                 let mut ask = |ui: &mut Ui| {
@@ -812,7 +812,7 @@ impl Screen for Mine {
         if let Some((what, password)) = s.password.clone() {
             let words = |ui: &mut Ui| {
                 fine(ui, v.words.with("screens.newPasswordOf", &[&what]));
-                text(ui, &password, mono(USUAL), INK);
+                text(ui, &password, mono(USUAL), pal().ink);
             };
             let (_, away) = notice(ui, Tone::Plain, words, |ui| {
                 if Button::new(v.t("screens.copyPassword")).small().show(ui).clicked() {

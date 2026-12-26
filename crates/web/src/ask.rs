@@ -99,20 +99,20 @@ fn picture(ui: &mut Ui, name: &str, message: &str, button: &str, high: f32) {
     let r = ui.scope(|ui| {
         pad(ui, 28.0, 28.0, |ui| {
             let high = ui.cursor().min.y + (high - 56.0).max(174.0);
-            text(ui, name, house(26.0), DEEP);
+            text(ui, name, house(26.0), pal().deep);
             lead(ui, message);
             ui.add_space(24.0);
-            let words = ui.painter().layout_no_wrap(button.into(), bold(USUAL), WHITE);
+            let words = ui.painter().layout_no_wrap(button.into(), bold(USUAL), pal().on_primary);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(words.size().x + 34.0, 42.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, ROUND_SMALL, SKY);
-            ui.painter().galley(rect.center() - words.size() / 2.0, words, WHITE);
+            ui.painter().rect_filled(rect, ROUND_SMALL, pal().sky);
+            ui.painter().galley(rect.center() - words.size() / 2.0, words, pal().on_primary);
             ui.add_space((high - ui.cursor().min.y).max(0.0));
         });
     });
     let rect = r.response.rect;
     let edge = rounded(rect.shrink(1.0), ROUND as f32 - 1.0);
-    let mut shapes = vec![egui::Shape::rect_filled(rect, ROUND, PALE)];
-    shapes.extend(egui::Shape::dashed_line(&edge, egui::Stroke::new(2.0, DASHES), 6.0, 4.0));
+    let mut shapes = vec![egui::Shape::rect_filled(rect, ROUND, pal().pale)];
+    shapes.extend(egui::Shape::dashed_line(&edge, egui::Stroke::new(2.0, pal().dashes), 6.0, 4.0));
     ui.painter().set(ground, egui::Shape::Vec(shapes));
 }
 
@@ -164,7 +164,7 @@ impl Screen for Answer {
         let (name, message) = (or(&a.title, v.t("screens.pleaseSend")), or(&a.message, v.t("screens.dropHere")));
         middle(ui, 940.0, |ui| {
             let until = v.words.when(a.expires);
-            rich(ui, &[(&a.from, bold(USUAL), INK), (" ", font(USUAL), INK), (&v.words.with("screens.asksYou", &[&until]), font(USUAL), SOFT)]);
+            rich(ui, &[(&a.from, bold(USUAL), pal().ink), (" ", font(USUAL), pal().ink), (&v.words.with("screens.asksYou", &[&until]), font(USUAL), pal().soft)]);
             ui.add_space(14.0);
             if matches!(stage, Stage::Empty) {
                 return uploads.show(ui, v, &name, &message, 0.0);

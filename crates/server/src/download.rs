@@ -28,14 +28,12 @@ fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{safe}\"; filename*=UTF-8''{}", encoded(name))
 }
 
-/// The words this browser gets: Dutch, or English when that was chosen on the page.
-pub fn words(req: &Request, dutch: &'static str, english: &'static str) -> &'static str {
-    if crate::sessions::cookie(req, "lang") == Some("en") { english } else { dutch }
-}
-
 /// As many downloads as are left are on their way to others.
 fn busy(req: &Request) -> Answer {
-    plain(409, words(req, "De laatste downloads hiervan zijn onderweg naar anderen. Probeer het later nog eens.", "The last downloads of this are on their way to others. Try again later."))
+    plain(409, crate::sessions::language(req).pick(["De laatste downloads hiervan zijn onderweg naar anderen. Probeer het later nog eens.", "The last downloads of this are on their way to others. Try again later.",
+        "Die letzten Downloads laufen bereits. Versuchen Sie es später erneut.",
+        "Les derniers téléchargements sont en cours. Réessayez plus tard.",
+        "Las últimas descargas están en curso. Vuelva a intentarlo más tarde."]))
 }
 
 /// Files that may be sent to who asks: those in the note.
@@ -71,7 +69,7 @@ pub fn send(req: Request, app: &App, path: &str) {
         }
         return;
     };
-    let all = |kind| Pack { kind, name: name_of(&note, kind, &app.branding.name), password: None };
+    let all = |kind| Pack { kind, name: name_of(&note, kind, &app.branding().name), password: None };
     match what {
         "all.zip" => {
             let pack = all(Kind::Zip);

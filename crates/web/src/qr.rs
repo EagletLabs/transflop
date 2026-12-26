@@ -1,7 +1,7 @@
 //! The link as a QR code, made in the page (`qrcodegen`); no service sees the link. `link.rs` draws it and gives it to
 //! the person as a picture.
 
-use crate::theme::{DEEP, WHITE};
+use crate::theme::WHITE;
 use egui::{Color32, ColorImage, Context, Id, TextureHandle, TextureOptions};
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -18,7 +18,7 @@ fn squares(text: &str, around: usize) -> Option<ColorImage> {
     for y in 0..size {
         for x in 0..size {
             if code.get_module(x as i32, y as i32) {
-                image[(x + around, y + around)] = DEEP;
+                image[(x + around, y + around)] = Color32::from_rgb(15, 23, 42);
             }
         }
     }

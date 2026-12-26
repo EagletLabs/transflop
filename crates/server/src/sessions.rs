@@ -8,6 +8,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tiny_http::{Header, Request};
 
+pub fn language(req: &Request) -> transflop_shared::lang::Lang {
+    transflop_shared::lang::Lang::of(cookie(req, "lang").unwrap_or_default())
+}
+
 /// The longest someone stays signed in.
 const LONGEST: u64 = 12 * 3600;
 const NAME: &str = "transfer";

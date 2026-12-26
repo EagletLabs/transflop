@@ -26,7 +26,7 @@ pub type Answer = Response<std::io::Cursor<Vec<u8>>>;
 
 pub struct App {
     pub settings: Settings,
-    pub branding: crate::branding::Branding,
+    branding: crate::branding::Packages,
     pub store: Store,
     pub secrets: Secrets,
     pub hooks: Hooks,
@@ -41,8 +41,12 @@ pub struct App {
 }
 
 impl App {
+    pub fn branding(&self) -> Arc<crate::branding::Branding> {
+        self.branding.current(self.settings.branding_dir.as_deref())
+    }
+
     pub fn new(settings: Settings) -> Result<App, String> {
-        let branding = crate::branding::Branding::load(settings.branding_dir.as_deref()).map_err(|why| format!("TRANSFER_BRANDING_DIR: {why}"))?;
+        let branding = crate::branding::Packages::new(settings.branding_dir.as_deref()).map_err(|why| format!("TRANSFER_BRANDING_DIR: {why}"))?;
         std::fs::create_dir_all(&settings.data).map_err(|e| format!("{} can't be made: {e}", settings.data.display()))?;
         let dev = settings.dev_user.clone().map(|(name, admin)| Person { id: digest(&format!("dev {name}")), email: format!("{name}@example.com"), login: name.clone(), name, admin, ..Default::default() });
         let keys = Arc::new(Keys::open(&settings.data, settings.key_file.as_deref(), settings.old_key_file.as_deref(), dev.is_some())?);

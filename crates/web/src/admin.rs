@@ -86,7 +86,7 @@ fn room_field(ui: &mut Ui, v: &View, id: &str, words: &str, gb: &mut String, wro
     let r = Field::new(id).hint(v.t("admin.noLimit")).most(12).wrong(wrong).on(on).show(ui, gb);
     if wrong {
         ui.add_space(6.0);
-        text(ui, v.t("admin.wrongGB"), font(FINE), BAD);
+        text(ui, v.t("admin.wrongGB"), font(FINE), pal().bad);
     }
     ui.add_space(8.0);
     let mut at = step(gb);
@@ -374,13 +374,13 @@ fn limits_changed(v: &View, what: &str) -> String {
     what.split(' ').filter_map(one).collect::<Vec<_>>().join(", ")
 }
 
-/// With a comma in Dutch, and at most so many decimals.
+/// With a decimal comma outside English, and at most so many decimals.
 fn number(w: &Words, n: f64, decimals: usize) -> String {
     let mut said = format!("{n:.decimals$}");
     if said.contains('.') {
         said = said.trim_end_matches('0').trim_end_matches('.').to_string();
     }
-    if w.lang() == Lang::Nl { said.replace('.', ",") } else { said }
+    if w.lang() != Lang::En { said.replace('.', ",") } else { said }
 }
 
 /// Bytes, from a number of GB with a comma or a point in it. Ok(None): nothing was filled in.
@@ -448,7 +448,7 @@ fn found(h: &Held, find: &str) -> bool {
 // What the page is made of here only.
 
 fn wide_of(ui: &Ui, words: &str, font: FontId) -> f32 {
-    ui.painter().layout_no_wrap(words.into(), font, INK).size().x.ceil()
+    ui.painter().layout_no_wrap(words.into(), font, pal().ink).size().x.ceil()
 }
 
 /// As wide as the widest of these.
@@ -476,7 +476,7 @@ fn nothing(ui: &mut Ui, words: &str) {
 
 /// The bold line of something to know, and the rest of it.
 fn known(ui: &mut Ui, tone: Tone, bold_words: &str, words: &str) {
-    notice(ui, tone, |ui| rich(ui, &[(bold_words, bold(USUAL), INK), (" ", font(USUAL), INK), (words, font(USUAL), INK)]), |_| {});
+    notice(ui, tone, |ui| rich(ui, &[(bold_words, bold(USUAL), pal().ink), (" ", font(USUAL), pal().ink), (words, font(USUAL), pal().ink)]), |_| {});
     ui.add_space(12.0);
 }
 
@@ -531,13 +531,13 @@ fn chart(ui: &mut Ui, v: &View, said: &mut Said, days: &[(u64, u64)], span: u64,
     let plot = Rect::from_min_max(pos2(rect.min.x + side, rect.min.y + 14.0), pos2(rect.max.x, rect.max.y - 30.0));
     for (part, words) in &ticks {
         let y = plot.max.y - plot.height() * *part as f32;
-        p.hline(plot.x_range(), y, Stroke::new(1.0, TRACK));
-        p.text(pos2(rect.min.x, y), Align2::LEFT_CENTER, words, font(FINE), SOFT);
+        p.hline(plot.x_range(), y, Stroke::new(1.0, pal().track));
+        p.text(pos2(rect.min.x, y), Align2::LEFT_CENTER, words, font(FINE), pal().soft);
     }
     let y = rect.max.y - 10.0;
-    p.text(pos2(plot.min.x, y), Align2::LEFT_CENTER, &first_said, font(FINE), SOFT);
-    p.text(pos2(plot.center().x, y), Align2::CENTER_CENTER, said.short_day(w, noon(today - span / 2 * DAY)), font(FINE), SOFT);
-    p.text(pos2(plot.max.x, y), Align2::RIGHT_CENTER, v.t("admin.today"), font(FINE), SOFT);
+    p.text(pos2(plot.min.x, y), Align2::LEFT_CENTER, &first_said, font(FINE), pal().soft);
+    p.text(pos2(plot.center().x, y), Align2::CENTER_CENTER, said.short_day(w, noon(today - span / 2 * DAY)), font(FINE), pal().soft);
+    p.text(pos2(plot.max.x, y), Align2::RIGHT_CENTER, v.t("admin.today"), font(FINE), pal().soft);
 
     let bytes = top * 1024f64.powi(unit as i32);
     let at = |(day, used): (u64, u64)| pos2(plot.min.x + plot.width() * (day - first) as f32 / ((span - 1) * DAY) as f32, plot.max.y - (plot.height() as f64 * used as f64 / bytes) as f32);
@@ -545,8 +545,8 @@ fn chart(ui: &mut Ui, v: &View, said: &mut Said, days: &[(u64, u64)], span: u64,
     // (A shape with any outline can't be filled as one: a strip between each two days.)
     let mut under = Mesh::default();
     for (n, point) in points.iter().enumerate() {
-        under.colored_vertex(*point, SKY.gamma_multiply(0.1));
-        under.colored_vertex(pos2(point.x, plot.max.y), SKY.gamma_multiply(0.1));
+        under.colored_vertex(*point, pal().sky.gamma_multiply(0.1));
+        under.colored_vertex(pos2(point.x, plot.max.y), pal().sky.gamma_multiply(0.1));
         if n > 0 {
             let i = n as u32 * 2;
             under.add_triangle(i - 2, i - 1, i);
@@ -555,22 +555,22 @@ fn chart(ui: &mut Ui, v: &View, said: &mut Said, days: &[(u64, u64)], span: u64,
     }
     p.add(Shape::mesh(under));
     if points.len() == 1 {
-        p.circle_filled(points[0], 4.0, SKY);
+        p.circle_filled(points[0], 4.0, pal().sky);
     }
-    p.add(Shape::line(points.clone(), Stroke::new(2.0, SKY)));
+    p.add(Shape::line(points.clone(), Stroke::new(2.0, pal().sky)));
 
     let Some(mouse) = r.hover_pos() else { return };
     let away = |n: &usize| (points[*n].x - mouse.x).abs();
     let Some(n) = (0..points.len()).min_by(|a, b| away(a).total_cmp(&away(b))) else { return };
     let point = points[n];
-    p.vline(point.x, plot.y_range(), Stroke::new(1.0, SOFT));
-    p.circle(point, 4.0, SKY, Stroke::new(2.0, WHITE));
+    p.vline(point.x, plot.y_range(), Stroke::new(1.0, pal().soft));
+    p.circle(point, 4.0, pal().sky, Stroke::new(2.0, WHITE));
     let words = w.with("admin.tip", &[&if span > 60 { said.day(w, noon(days[n].0)) } else { said.short_day(w, noon(days[n].0)) }, &w.size(days[n].1)]);
     let galley = p.layout_no_wrap(words, font(13.0), WHITE);
     let size = galley.size() + vec2(18.0, 10.0);
     let x = (point.x - size.x / 2.0).clamp(rect.min.x, rect.max.x - size.x);
     let tip = Rect::from_min_size(pos2(x, point.y - size.y - 10.0), size);
-    p.rect_filled(tip, CornerRadius::same(6), INK);
+    p.rect_filled(tip, CornerRadius::same(6), pal().panel);
     p.galley(tip.min + vec2(9.0, 5.0), galley, WHITE);
 }
 
@@ -618,9 +618,9 @@ impl Admin {
                 ui.add_space(2.0);
                 let mut job = LayoutJob::default();
                 let letters = |font: FontId, color| TextFormat { font_id: font, color, line_height: Some(36.0), valign: Align::Center, ..Default::default() };
-                job.append(&value, 0.0, letters(bold(30.0), DEEP));
+                job.append(&value, 0.0, letters(bold(30.0), pal().deep));
                 if !more.is_empty() {
-                    job.append(&format!(" {more}"), 4.0, letters(font(USUAL), SOFT));
+                    job.append(&format!(" {more}"), 4.0, letters(font(USUAL), pal().soft));
                 }
                 ui.add(egui::Label::new(job).wrap());
                 if n == 0 {
@@ -630,7 +630,7 @@ impl Admin {
             });
         };
         let edge = |ui: &Ui, all: Rect, x: f32| {
-            ui.painter().vline(all.min.x + (all.width() * x).round(), all.y_range().shrink(1.0), Stroke::new(1.0, PART_LINE));
+            ui.painter().vline(all.min.x + (all.width() * x).round(), all.y_range().shrink(1.0), Stroke::new(1.0, pal().part_line));
         };
         sheet(ui, |ui| {
             if narrow(ui) {
@@ -676,9 +676,9 @@ impl Admin {
                     for (day, used) in days.iter().rev() {
                         line(ui, &cols, |ui, n| {
                             if n == 0 {
-                                text(ui, s.said.day(&v.words, noon(*day)), font(FINE), INK);
+                                text(ui, s.said.day(&v.words, noon(*day)), font(FINE), pal().ink);
                             } else {
-                                at_right(ui, |ui| drop(text(ui, v.words.size(*used), font(FINE), INK)));
+                                at_right(ui, |ui| drop(text(ui, v.words.size(*used), font(FINE), pal().ink)));
                             }
                         });
                     }
@@ -741,9 +741,9 @@ impl Admin {
                 let on = !s.busy.contains(&h.id);
                 let mut delete = |ui: &mut Ui| pressed |= Button::new(v.t("admin.delete")).small().danger().on(on).show(ui).clicked();
                 let name = |ui: &mut Ui| {
-                    cut(ui, or(&h.title, v.t("admin.noName")), bold(FINE), INK);
+                    cut(ui, or(&h.title, v.t("admin.noName")), bold(FINE), pal().ink);
                     if let Some(kind) = kind {
-                        cut(ui, kind, font(FINE), SOFT);
+                        cut(ui, kind, font(FINE), pal().soft);
                     }
                 };
                 if small {
@@ -757,9 +757,9 @@ impl Admin {
                 } else {
                     line(ui, &cols, |ui, n| match n {
                         0 => name(ui),
-                        1 => cut(ui, owner, font(FINE), INK),
-                        2 => at_right(ui, |ui| drop(text(ui, size, font(FINE), INK))),
-                        3 => drop(text(ui, left, font(FINE), INK)),
+                        1 => cut(ui, owner, font(FINE), pal().ink),
+                        2 => at_right(ui, |ui| drop(text(ui, size, font(FINE), pal().ink))),
+                        3 => drop(text(ui, left, font(FINE), pal().ink)),
                         _ => delete(ui),
                     });
                 }
@@ -785,7 +785,7 @@ impl Admin {
                 part(ui, 20.0, 11.0, |ui| {
                     let size = v.words.size(p.used);
                     let wide = wide_of(ui, &size, font(FINE));
-                    columns(ui, 12.0, &[Col::Part(1.0), Col::Wide(wide)], |ui, n| if n == 0 { cut(ui, or(&p.name, v.t("admin.unknown")), bold(FINE), INK) } else { drop(text(ui, &size, font(FINE), INK)) });
+                    columns(ui, 12.0, &[Col::Part(1.0), Col::Wide(wide)], |ui, n| if n == 0 { cut(ui, or(&p.name, v.t("admin.unknown")), bold(FINE), pal().ink) } else { drop(text(ui, &size, font(FINE), pal().ink)) });
                     ui.add_space(6.0);
                     let of = p.most.unwrap_or(o.disk).max(1);
                     bar(ui, p.used as f32 / of as f32, p.most.is_some() && p.used as f64 >= of as f64 * 0.9);
@@ -808,15 +808,15 @@ impl Admin {
             let button = Col::Wide(wide_of(ui, v.t("admin.setRoom"), font(FINE)) + 24.0);
             for p in shown {
                 let name = |ui: &mut Ui| {
-                    cut(ui, or(&p.name, v.t("admin.unknown")), bold(FINE), INK);
+                    cut(ui, or(&p.name, v.t("admin.unknown")), bold(FINE), pal().ink);
                     if !p.email.is_empty() && p.email != p.name {
-                        cut(ui, &p.email, font(FINE), SOFT);
+                        cut(ui, &p.email, font(FINE), pal().soft);
                     }
                 };
                 let room = |ui: &mut Ui| {
                     let most = p.most.map_or(v.t("admin.noLimit").to_string(), |n| v.words.size(n));
                     let own = if p.own { format!(" ({})", v.t("admin.ownRoom")) } else { String::new() };
-                    text(ui, v.words.with("admin.ofRoom", &[&v.words.size(p.used), &most]) + &own, font(FINE), INK);
+                    text(ui, v.words.with("admin.ofRoom", &[&v.words.size(p.used), &most]) + &own, font(FINE), pal().ink);
                     ui.add_space(5.0);
                     let of = p.most.unwrap_or(o.disk).max(1);
                     bar(ui, p.used as f32 / of as f32, p.most.is_some() && p.used as f64 >= of as f64 * 0.9);
@@ -858,7 +858,7 @@ impl Admin {
         let mut send = None;
         let mut close = false;
         pad(ui, 20.0, 0.0, |ui| {
-            egui::Frame::new().fill(GROUND).stroke(Stroke::new(1.0, LINE)).corner_radius(ROUND_SMALL).inner_margin(16).show(ui, |ui| {
+            egui::Frame::new().fill(pal().ground).stroke(Stroke::new(1.0, pal().line)).corner_radius(ROUND_SMALL).inner_margin(16).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let title = v.words.with("admin.roomFor", &[or(&p.name, v.t("admin.unknown"))]);
                 setting(ui, &title, "GB");
@@ -872,7 +872,7 @@ impl Admin {
                 };
                 if let Some(words) = warn {
                     ui.add_space(8.0);
-                    text(ui, words, font(FINE), bar_over());
+                    text(ui, words, font(FINE), pal().bar_over);
                 }
                 ui.add_space(14.0);
                 let enter = entered(ui, &r);
@@ -913,7 +913,7 @@ impl Admin {
             }
             for w in &o.rooms {
                 part(ui, 20.0, 14.0, |ui| {
-                    cut(ui, or(&w.name, v.t("admin.unknown")), bold(USUAL), INK);
+                    cut(ui, or(&w.name, v.t("admin.unknown")), bold(USUAL), pal().ink);
                     let (wants, has) = (v.words.size(w.wants), w.most.map_or(v.t("admin.noLimit").into(), |n| v.words.size(n)));
                     fine(ui, v.words.with("admin.wantsRoom", &[&wants, &has, &v.words.size(w.used)]));
                     if let Some(at) = w.by_itself {
@@ -956,7 +956,7 @@ impl Admin {
             }
             for w in &o.wishes {
                 part(ui, 20.0, 14.0, |ui| {
-                    cut(ui, or(&w.title, v.t("admin.noName")), bold(USUAL), INK);
+                    cut(ui, or(&w.title, v.t("admin.noName")), bold(USUAL), pal().ink);
                     let keep = v.words.keep(w.keep);
                     fine(ui, v.words.with("admin.wants", &[or(&w.owner, v.t("admin.unknown")), &v.words.size(w.size), &keep, &until(v, w.expires, now)]));
                     if !w.reason.is_empty() {
@@ -983,7 +983,7 @@ impl Admin {
         let mut enter = false;
         let wrong = |ui: &mut Ui, words: &str| {
             ui.add_space(6.0);
-            text(ui, words, font(FINE), BAD);
+            text(ui, words, font(FINE), pal().bad);
         };
         let keeping = |ui: &mut Ui, f: &mut Form| {
             let mut enter = false;
@@ -1117,7 +1117,7 @@ impl Admin {
             let times: Vec<String> = log.iter().map(|e| s.said.moment(&v.words, e.at, &today)).collect();
             let wide = widest(ui, times.iter().map(|t| t.as_str()));
             for (e, time) in log.iter().zip(&times) {
-                let words = |ui: &mut Ui| drop(text(ui, sentence(v, e), font(FINE), INK));
+                let words = |ui: &mut Ui| drop(text(ui, sentence(v, e), font(FINE), pal().ink));
                 // (With a day before the time there is too little left beside it on a phone.)
                 if wide > 60.0 && phone(ui) {
                     part(ui, 20.0, 10.0, |ui| {
@@ -1125,7 +1125,7 @@ impl Admin {
                         words(ui);
                     });
                 } else {
-                    line(ui, &[Col::Wide(wide), Col::Part(1.0)], |ui, n| if n == 0 { drop(text(ui, time, font(FINE), SOFT)) } else { words(ui) });
+                    line(ui, &[Col::Wide(wide), Col::Part(1.0)], |ui, n| if n == 0 { drop(text(ui, time, font(FINE), pal().soft)) } else { words(ui) });
                 }
             }
             if let (true, Some(last)) = (s.older, log.last()) {
@@ -1185,7 +1185,7 @@ impl Screen for Admin {
         let mut guard = self.state.borrow_mut();
         let s = &mut *guard;
         if let Some(no) = s.failed {
-            let (_, again) = notice(ui, Tone::Bad, |ui| text(ui, v.said(no), bold(USUAL), BAD), |ui| Button::new(v.t("admin.tryAgain")).small().show(ui).clicked());
+            let (_, again) = notice(ui, Tone::Bad, |ui| text(ui, v.said(no), bold(USUAL), pal().bad), |ui| Button::new(v.t("admin.tryAgain")).small().show(ui).clicked());
             if again {
                 s.failed = None;
                 drop(guard);
@@ -1335,7 +1335,7 @@ mod tests {
     #[test]
     fn nothing_is_wider_than_the_page() {
         for wide in [360.0, 390.0, 601.0, 728.0, 901.0, 1132.0] {
-            for lang in [Lang::Nl, Lang::En] {
+            for lang in Lang::ALL {
                 let mut open = busy();
                 {
                     let mut s = open.state.borrow_mut();

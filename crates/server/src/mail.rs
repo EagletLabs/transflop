@@ -23,6 +23,7 @@ use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tiny_http::Request;
+use transflop_shared::lang::Lang;
 
 /// Addresses one person can send links to within an hour.
 const MOST_AN_HOUR: usize = 100;
@@ -48,7 +49,7 @@ struct Letter {
     link: (String, String),
     /// The small print under it.
     small: String,
-    english: bool,
+    language: Lang,
     /// Not written by anyone: no "I'm on holiday" comes back.
     by_itself: bool,
 }
@@ -295,7 +296,7 @@ fn html(l: &Letter) -> String {
          <p style=\"margin:24px 0 8px\"><a href=\"{url}\" style=\"display:inline-block;background:#01689b;color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:6px\">{words}</a></p>\
          <p style=\"margin:0 0 20px;font-size:13px;word-break:break-all\"><a href=\"{url}\" style=\"color:#01689b\">{url}</a></p>\
          <p style=\"margin:0;padding-top:16px;border-top:1px solid #d5dee6;font-size:13px;color:#52616e\">{}</p></div></body></html>",
-        if l.english { "en" } else { "nl" },
+        l.language.code(),
         safe(&l.small)
     )
 }
@@ -313,7 +314,7 @@ fn date(days: i64) -> (i64, usize, i64) {
 }
 
 /// "25 december 2026, 14:30" as the clocks in the Netherlands say it.
-fn when(at: u64, english: bool) -> String {
+fn when(at: u64, language: Lang) -> String {
     const NL: [&str; 12] = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
     const EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     let at = at as i64;
@@ -330,7 +331,17 @@ fn when(at: u64, english: bool) -> String {
     };
     let local = at + if summer { 7200 } else { 3600 };
     let ((y, m, d), clock) = (date(local.div_euclid(86_400)), local.rem_euclid(86_400));
-    format!("{d} {} {y}, {:02}:{:02}{}", if english { EN[m - 1] } else { NL[m - 1] }, clock / 3600, clock % 3600 / 60, if english { " (Dutch time)" } else { "" })
+    const DE: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    const FR: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+    const ES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+    let month = language.pick([NL, EN, DE, FR, ES])[m - 1];
+    let suffix = language.pick(["", " (Dutch time)", " (Ortszeit Amsterdam)", " (heure d’Amsterdam)", " (hora de Ámsterdam)"]);
+    let day = match language {
+        Lang::De => format!("{d}. {month} {y}"),
+        Lang::Es => format!("{d} de {month} de {y}"),
+        _ => format!("{d} {month} {y}"),
+    };
+    format!("{day}, {:02}:{:02}{suffix}", clock / 3600, clock % 3600 / 60)
 }
 
 // ---- A link to whoever it is for
@@ -338,7 +349,7 @@ fn when(at: u64, english: bool) -> String {
 /// `POST /api/mail`
 pub fn send(req: &mut Request, app: &App) -> Result<Answer, Why> {
     let (who, _) = signed(req, app)?;
-    let english = crate::sessions::cookie(req, "lang") == Some("en");
+    let language = crate::sessions::language(req);
     let m: SendLink = read(req)?;
     let (Some(post), Some(rules)) = (&app.mail.post, app.mail.rules().filter(|r| r.on)) else { return Err(Why::Gone) };
     let note = app.store.owned(&m.id, &who)?.note();
@@ -371,7 +382,7 @@ pub fn send(req: &mut Request, app: &App) -> Result<Answer, Why> {
             None => Mailing::NoAddress,
             Some(a) if !allowed(&rules, &a) => Mailing::NotAllowed,
             Some(_) if !there => Mailing::Failed,
-            Some(a) => match post.send(&invitation(&app.branding.name, &post.smtp.public_url, &note, &who, a, english)) {
+            Some(a) => match post.send(&invitation(&app.branding().name, &post.smtp.public_url, &note, &who, a, language)) {
                 Ok(()) => Mailing::Sent,
                 Err(others) => {
                     there = others;
@@ -387,13 +398,13 @@ pub fn send(req: &mut Request, app: &App) -> Result<Answer, Why> {
     Ok(json(200, &done))
 }
 
-fn invitation(brand: &str, at: &str, n: &Note, who: &Person, to: Address, english: bool) -> Letter {
-    let pick = |nl: &str, en: &str| if english { en.to_string() } else { nl.to_string() };
+fn invitation(brand: &str, at: &str, n: &Note, who: &Person, to: Address, language: Lang) -> Letter {
+    let pick = |words: [&str; 5]| language.pick(words).to_string();
     let ask = n.what == What::Request;
     let (does, button) = match n.what {
-        What::Request => (pick("vraagt u om bestanden", "asks you for files"), pick("Bestanden sturen", "Send files")),
-        What::Text => (pick("stuurt u een beveiligde notitie", "sends you a secure note"), pick("Notitie openen", "Open the note")),
-        _ => (pick("stuurt u bestanden", "sends you files"), pick("Bestanden bekijken", "View the files")),
+        What::Request => (pick(["vraagt u om bestanden", "asks you for files", "bittet Sie um Dateien", "vous demande des fichiers", "le solicita archivos"]), pick(["Bestanden sturen", "Send files", "Dateien senden", "Envoyer des fichiers", "Enviar archivos"])),
+        What::Text => (pick(["stuurt u een beveiligde notitie", "sends you a secure note", "sendet Ihnen eine sichere Notiz", "vous envoie une note sécurisée", "le envía una nota segura"]), pick(["Notitie openen", "Open the note", "Notiz öffnen", "Ouvrir la note", "Abrir la nota"])),
+        _ => (pick(["stuurt u bestanden", "sends you files", "sendet Ihnen Dateien", "vous envoie des fichiers", "le envía archivos"]), pick(["Bestanden bekijken", "View the files", "Dateien ansehen", "Voir les fichiers", "Ver archivos"])),
     };
     let mut says = vec![format!("{} {does}.", who.name)];
     // (With a password, what is behind it isn't in the mail either.)
@@ -401,13 +412,14 @@ fn invitation(brand: &str, at: &str, n: &Note, who: &Person, to: Address, englis
     if open {
         says.extend([&n.title, &n.message].into_iter().filter(|w| !w.is_empty()).cloned());
     } else {
-        says.push(pick("De link is beveiligd met een wachtwoord. Dat krijgt u apart van de afzender.", "It has a password. The sender will give you that separately."));
+        says.push(pick(["De link is beveiligd met een wachtwoord. Dat krijgt u apart van de afzender.", "It has a password. The sender will give you that separately.", "Der Link ist passwortgeschützt. Das Passwort erhalten Sie separat vom Absender.", "Le lien est protégé par un mot de passe que l’expéditeur vous communiquera séparément.", "El enlace está protegido con una contraseña. El remitente se la facilitará por separado."]));
     }
     if n.what == What::Text {
-        says.push(pick("De notitie kan één keer gelezen worden.", "The note can be read once."));
+        says.push(pick(["De notitie kan één keer gelezen worden.", "The note can be read once.", "Die Notiz kann nur einmal gelesen werden.", "La note ne peut être lue qu’une seule fois.", "La nota solo se puede leer una vez."]));
     }
-    let until = when(n.expires, english);
-    says.push(if english { format!("Available until {until}.") } else { format!("Beschikbaar tot {until}.") });
+    let until = when(n.expires, language);
+    let available = language.pick(["Beschikbaar tot", "Available until", "Verfügbar bis", "Disponible jusqu’au", "Disponible hasta el"]);
+    says.push(format!("{available} {until}."));
     let subject = format!("{} {does}{}", who.name, if open && !n.title.is_empty() { format!(": {}", n.title) } else { String::new() });
     Letter {
         to,
@@ -416,8 +428,8 @@ fn invitation(brand: &str, at: &str, n: &Note, who: &Person, to: Address, englis
         subject,
         says,
         link: (button, format!("{at}/{}{}", if ask { "ask/" } else { "" }, n.id)),
-        small: pick("Verstuurd met {brand}. Kent u de afzender niet, open de link dan niet.", "Sent with {brand}. If you don't know the sender, don't open the link.").replace("{brand}", brand),
-        english,
+        small: pick(["Verstuurd met {brand}. Kent u de afzender niet, open de link dan niet.", "Sent with {brand}. If you don't know the sender, don't open the link.", "Mit {brand} gesendet. Öffnen Sie den Link nur, wenn Sie den Absender kennen.", "Envoyé avec {brand}. N’ouvrez pas le lien si vous ne connaissez pas l’expéditeur.", "Enviado con {brand}. Si no conoce al remitente, no abra el enlace."]).replace("{brand}", brand),
+        language,
         by_itself: false,
     }
 }
@@ -445,40 +457,58 @@ pub fn tell(app: &App, person: &str, news: News) {
     let Some(p) = app.people.get(person).filter(|p| p.settings.mail != Some(false)) else { return };
     // (Only an address the sign-in provider vouches for is kept.)
     let Some(to) = address(&p.email) else { return };
-    let english = p.english;
-    let pick = |nl: String, en: String| if english { en } else { nl };
-    let of = |n: &Note| match (n.title.is_empty(), english) {
-        (false, _) => format!("\"{}\"", n.title),
-        (true, true) => "without a title".into(),
-        (true, false) => "zonder titel".into(),
-    };
+    let language = p.language;
+    let pick = |words: [&str; 5]| language.pick(words).to_owned();
+    let of = |n: &Note| if n.title.is_empty() {
+        pick(["zonder titel", "without a title", "ohne Titel", "sans titre", "sin título"])
+    } else { format!("\"{}\"", n.title) };
     let (about, subject, says) = match news {
         News::Came(n, many) => {
-            let (nl, en) = if many == 1 { ("Er is 1 bestand".to_string(), "1 file has".to_string()) } else { (format!("Er zijn {many} bestanden"), format!("{many} files have")) };
-            let by = n.sender.as_ref().map(|s| pick(format!(" van {s}"), format!(" from {s}"))).unwrap_or_default();
-            let about = format!("came {}", n.request.as_deref().unwrap_or(&n.id));
-            (about, pick("U hebt bestanden ontvangen".into(), "Files have arrived for you".into()), pick(format!("{nl} binnengekomen{by} op uw verzoek {}.", of(n)), format!("{en} arrived{by} for your request {}.", of(n))))
+            let by = n.sender.as_ref().map(|s| format!("{}{}", language.pick([" van ", " from ", " von ", " de ", " de "]), s)).unwrap_or_default();
+            let title = of(n);
+            let line = if many == 1 {
+                pick(["Er is 1 bestand binnengekomen%% op uw verzoek ", "1 file has arrived%% for your request ", "Eine Datei ist eingegangen%% für Ihre Anfrage ", "Un fichier a été reçu%% pour votre demande ", "Se ha recibido un archivo%% para su solicitud "])
+            } else {
+                pick(["Er zijn # bestanden binnengekomen%% op uw verzoek ", "# files have arrived%% for your request ", "# Dateien sind eingegangen%% für Ihre Anfrage ", "# fichiers ont été reçus%% pour votre demande ", "Se han recibido # archivos%% para su solicitud "]).replace('#', &many.to_string())
+            };
+            (format!("came {}", n.request.as_deref().unwrap_or(&n.id)),
+             pick(["U hebt bestanden ontvangen", "Files have arrived for you", "Sie haben Dateien erhalten", "Vous avez reçu des fichiers", "Ha recibido archivos"]),
+             format!("{}{title}.", line.replace("%%", &by)))
         }
         News::Fetched(n) => {
-            let read = n.what == What::Text;
-            let subject = if read { pick("Uw notitie is gelezen".into(), "Your note was read".into()) } else { pick("Uw bestanden zijn gedownload".into(), "Your files were downloaded".into()) };
-            let says = if read { pick(format!("Uw notitie {} is gelezen.", of(n)), format!("Your note {} was read.", of(n))) } else { pick(format!("Uw transfer {} is voor het eerst gedownload.", of(n)), format!("Your transfer {} was downloaded for the first time.", of(n))) };
-            (format!("fetched {}", n.id), subject, says)
+            let (subject, line) = if n.what == What::Text {
+                (pick(["Uw notitie is gelezen", "Your note was read", "Ihre Notiz wurde gelesen", "Votre note a été lue", "Se ha leído su nota"]),
+                 pick(["Uw notitie %% is gelezen.", "Your note %% was read.", "Ihre Notiz %% wurde gelesen.", "Votre note %% a été lue.", "Se ha leído su nota %%."]))
+            } else {
+                (pick(["Uw bestanden zijn gedownload", "Your files were downloaded", "Ihre Dateien wurden heruntergeladen", "Vos fichiers ont été téléchargés", "Se han descargado sus archivos"]),
+                 pick(["Uw transfer %% is voor het eerst gedownload.", "Your transfer %% was downloaded for the first time.", "Ihr Transfer %% wurde zum ersten Mal heruntergeladen.", "Votre transfert %% a été téléchargé pour la première fois.", "Su transferencia %% se ha descargado por primera vez."]))
+            };
+            (format!("fetched {}", n.id), subject, line.replace("%%", &of(n)))
         }
         News::Longer(n, yes) => {
-            let subject = if yes { pick("Uw transfer is verlengd".into(), "Your transfer stays longer".into()) } else { pick("Uw transfer is niet verlengd".into(), "Your transfer doesn't stay longer".into()) };
-            let until = when(n.expires, english);
-            let says = if yes { pick(format!("Uw aanvraag is goedgekeurd. Uw transfer {} is beschikbaar tot {until}.", of(n)), format!("Your request was approved. Your transfer {} is available until {until}.", of(n))) } else { pick(format!("Uw aanvraag is afgewezen. Uw transfer {} blijft beschikbaar tot {until}.", of(n)), format!("Your request wasn't approved. Your transfer {} stays available until {until}.", of(n))) };
-            (format!("longer {} {}", n.id, n.expires), subject, says)
+            let (subject, line) = if yes {
+                (pick(["Uw transfer is verlengd", "Your transfer stays longer", "Ihr Transfer wurde verlängert", "Votre transfert a été prolongé", "Se ha ampliado el plazo de su transferencia"]),
+                 pick(["Uw aanvraag is goedgekeurd. Uw transfer %% is beschikbaar tot", "Your request was approved. Your transfer %% is available until", "Ihre Anfrage wurde genehmigt. Ihr Transfer %% ist verfügbar bis", "Votre demande a été acceptée. Votre transfert %% est disponible jusqu’au", "Su solicitud se ha aprobado. Su transferencia %% estará disponible hasta el"]))
+            } else {
+                (pick(["Uw transfer is niet verlengd", "Your transfer doesn't stay longer", "Ihr Transfer wurde nicht verlängert", "Votre transfert n’a pas été prolongé", "No se ha ampliado el plazo de su transferencia"]),
+                 pick(["Uw aanvraag is afgewezen. Uw transfer %% blijft beschikbaar tot", "Your request wasn't approved. Your transfer %% stays available until", "Ihre Anfrage wurde abgelehnt. Ihr Transfer %% bleibt verfügbar bis", "Votre demande a été refusée. Votre transfert %% reste disponible jusqu’au", "Su solicitud se ha rechazado. Su transferencia %% seguirá disponible hasta el"]))
+            };
+            (format!("longer {} {}", n.id, n.expires), subject, format!("{} {}.", line.replace("%%", &of(n)), when(n.expires, language)))
         }
         News::Room(most, yes) => {
-            let subject = if yes { pick("U hebt meer opslagruimte".into(), "You have more storage".into()) } else { pick("Uw aanvraag voor meer opslagruimte".into(), "Your request for more storage".into()) };
-            let says = if yes { pick(format!("Uw aanvraag is goedgekeurd: u kunt nu {} bewaren.", size(most)), format!("Your request was approved: you can now keep {}.", size(most))) } else { pick(format!("Uw aanvraag voor {} is afgewezen.", size(most)), format!("Your request for {} wasn't approved.", size(most))) };
-            (format!("room {person} {yes}"), subject, says)
+            let (subject, line) = if yes {
+                (pick(["U hebt meer opslagruimte", "You have more storage", "Sie haben mehr Speicherplatz", "Vous disposez de plus d’espace", "Dispone de más espacio"]),
+                 pick(["Uw aanvraag is goedgekeurd: u kunt nu %% bewaren.", "Your request was approved: you can now keep %%.", "Ihre Anfrage wurde genehmigt. Sie können jetzt %% speichern.", "Votre demande a été acceptée. Vous pouvez désormais stocker %%.", "Su solicitud se ha aprobado. Ahora puede almacenar %%."]))
+            } else {
+                (pick(["Uw aanvraag voor meer opslagruimte", "Your request for more storage", "Ihre Anfrage nach mehr Speicherplatz", "Votre demande d’espace supplémentaire", "Su solicitud de más espacio"]),
+                 pick(["Uw aanvraag voor %% is afgewezen.", "Your request for %% wasn't approved.", "Ihre Anfrage über %% wurde abgelehnt.", "Votre demande de %% a été refusée.", "Su solicitud de %% se ha rechazado."]))
+            };
+            let amount = if language == Lang::En { size(most) } else { size(most).replace('.', ",") };
+            (format!("room {person} {yes}"), subject, line.replace("%%", &amount))
         }
     };
     let more = match news {
-        News::Came(n, _) => Some(pick(format!("Er zijn nog meer bestanden binnengekomen op uw verzoek {}.", of(n)), format!("More files have arrived for your request {}.", of(n)))),
+        News::Came(n, _) => Some(pick(["Er zijn nog meer bestanden binnengekomen op uw verzoek %%.", "More files have arrived for your request %%.", "Weitere Dateien für Ihre Anfrage %% sind eingegangen.", "D’autres fichiers ont été reçus pour votre demande %%.", "Han llegado más archivos para su solicitud %%."]).replace("%%", &of(n))),
         _ => None,
     };
     let l = Letter {
@@ -487,9 +517,9 @@ pub fn tell(app: &App, person: &str, news: News) {
         reply: None,
         subject,
         says: vec![says],
-        link: (pick("Naar Mijn transfers".into(), "Go to My transfers".into()), format!("{at}/mine")),
-        small: pick("Deze e-mails kunt u uitzetten bij Mijn instellingen.".into(), "You can turn these e-mails off under My settings.".into()),
-        english,
+        link: (pick(["Naar Mijn transfers", "Go to My transfers", "Zu meinen Transfers", "Accéder à mes transferts", "Ir a mis transferencias"]), format!("{at}/mine")),
+        small: pick(["Deze e-mails kunt u uitzetten bij Mijn instellingen.", "You can turn these e-mails off under My settings.", "Sie können diese E-Mails in Ihren Einstellungen deaktivieren.", "Vous pouvez désactiver ces e-mails dans vos paramètres.", "Puede desactivar estos correos en sus ajustes."]),
+        language,
         by_itself: true,
     };
     let more = more.map(|m| Letter { says: vec![m], ..l.clone() });
@@ -508,8 +538,8 @@ pub fn ask_admins(app: &App, who: &Person, what: &str) {
             subject: "Er staat een aanvraag open".into(),
             says: vec![format!("{} vraagt {what} aan. Een beheerder moet dit goedkeuren.", who.name)],
             link: ("Naar Beheer".into(), format!("{}/admin", post.smtp.public_url)),
-            small: format!("U krijgt deze e-mail omdat dit adres is ingesteld voor beheerders van {}.", app.branding.name),
-            english: false,
+            small: format!("U krijgt deze e-mail omdat dit adres is ingesteld voor beheerders van {}.", app.branding().name),
+            language: Lang::Nl,
             by_itself: true,
         };
         app.mail.tell(format!("asked {} {to}", who.id), l, None);
@@ -543,11 +573,11 @@ pub fn set(req: &mut Request, app: &App, who: &Person) -> Result<Answer, Why> {
 }
 
 /// Remembers which language someone reads, for the mail they get.
-pub fn heard(app: &App, id: &str, p: Profile, english: bool) -> Profile {
-    if p.english == english {
+pub fn heard(app: &App, id: &str, p: Profile, language: Lang) -> Profile {
+    if p.language == language {
         return p;
     }
-    app.people.change(id, |p| p.english = english).unwrap_or(p)
+    app.people.change(id, |p| p.language = language).unwrap_or(p)
 }
 
 #[cfg(test)]
@@ -576,11 +606,11 @@ mod tests {
 
     #[test]
     fn the_clock_in_the_netherlands() {
-        assert_eq!(when(1_798_205_400, false), "25 december 2026, 14:30");
-        assert_eq!(when(1_798_205_400, true), "25 December 2026, 14:30 (Dutch time)");
+        assert_eq!(when(1_798_205_400, Lang::Nl), "25 december 2026, 14:30");
+        assert_eq!(when(1_798_205_400, Lang::En), "25 December 2026, 14:30 (Dutch time)");
         // Summer time began on 29 March 2026 at 1:00 UTC, and ended on 25 October.
-        assert_eq!((when(1_774_745_999, false).as_str(), when(1_774_746_000, false).as_str()), ("29 maart 2026, 01:59", "29 maart 2026, 03:00"));
-        assert_eq!((when(1_792_889_999, false).as_str(), when(1_792_890_000, false).as_str()), ("25 oktober 2026, 02:59", "25 oktober 2026, 02:00"));
-        assert_eq!(when(1_835_395_200, false), "29 februari 2028, 01:00");
+        assert_eq!((when(1_774_745_999, Lang::Nl).as_str(), when(1_774_746_000, Lang::Nl).as_str()), ("29 maart 2026, 01:59", "29 maart 2026, 03:00"));
+        assert_eq!((when(1_792_889_999, Lang::Nl).as_str(), when(1_792_890_000, Lang::Nl).as_str()), ("25 oktober 2026, 02:59", "25 oktober 2026, 02:00"));
+        assert_eq!(when(1_835_395_200, Lang::Nl), "29 februari 2028, 01:00");
     }
 }

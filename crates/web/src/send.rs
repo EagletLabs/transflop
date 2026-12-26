@@ -128,7 +128,7 @@ fn ask_box(ui: &mut Ui, v: &View, a: &mut Ask, now: &mut Keep, free: &[Keep], as
     }
     let wide = ui.available_width();
     let mut pressed = false;
-    Frame::new().fill(GROUND).stroke(Stroke::new(1.0, LINE)).corner_radius(ROUND_SMALL).inner_margin(Margin::same(12)).show(ui, |ui| {
+    Frame::new().fill(pal().ground).stroke(Stroke::new(1.0, pal().line)).corner_radius(ROUND_SMALL).inner_margin(Margin::same(12)).show(ui, |ui| {
         ui.set_width(wide - 26.0);
         let mut chosen = if a.keep == 0 { *now } else { a.keep };
         if by_approval(ui, v, &mut chosen, free, asks) {
@@ -169,7 +169,7 @@ pub fn longer(ui: &mut Ui, v: &View, a: &mut Ask, now: &mut Keep, picked: bool, 
     }
     if a.asked {
         ui.add_space(8.0);
-        rich(ui, &[(&v.words.with("send.asksFor", &[&v.words.keep(a.keep)]), bold(FINE), INK), (" ", font(FINE), SOFT), (&v.words.with("send.untilThen", &[&v.words.keep(*now)]), font(FINE), SOFT)]);
+        rich(ui, &[(&v.words.with("send.asksFor", &[&v.words.keep(a.keep)]), bold(FINE), pal().ink), (" ", font(FINE), pal().soft), (&v.words.with("send.untilThen", &[&v.words.keep(*now)]), font(FINE), pal().soft)]);
         if link(ui, v.t("send.askNot"), FINE).clicked() {
             a.drop();
         }
@@ -190,9 +190,9 @@ pub fn drop_box(ui: &mut Ui, v: &View, title: &str, lead: &str, high: f32) {
     let high = if small { 0.0 } else { high.max(if narrow(ui) { 340.0 } else { 474.0 }) };
     let words = |ui: &mut Ui| {
         let size = if small { 26.0 } else { 30.0 };
-        ui.add(egui::Label::new(egui::RichText::new(title).font(house(size)).color(DEEP).line_height(Some((size * 1.17).round()))).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(title).font(house(size)).color(pal().deep).line_height(Some((size * 1.17).round()))).wrap());
         ui.add_space(8.0);
-        text(ui, lead, font(USUAL), SOFT);
+        text(ui, lead, font(USUAL), pal().soft);
     };
     let body = |ui: &mut Ui| {
         // (On a phone there are no folders to choose, and nothing to drop or paste.)

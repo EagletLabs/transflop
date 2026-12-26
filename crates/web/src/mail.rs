@@ -126,7 +126,7 @@ pub fn show(ctx: &egui::Context, v: &View) {
     let Some(l) = letter.as_mut() else { return };
     let mut close = false;
     let shut = over(ctx, "mail a link", 520.0, |ui| {
-        text(ui, v.t("send.mailTitle"), house(25.0), DEEP);
+        text(ui, v.t("send.mailTitle"), house(25.0), pal().deep);
         ui.add_space(8.0);
         usual(ui, v.t(if l.has_password { "send.mailLeadPassword" } else { "send.mailLead" }));
         ui.add_space(18.0);
@@ -145,16 +145,16 @@ pub fn show(ctx: &egui::Context, v: &View) {
             fine(ui, only);
         }
         if many {
-            text(ui, v.words.with("send.mailTooMany", &[&MOST_MAILED.to_string()]), font(FINE), BAD);
+            text(ui, v.words.with("send.mailTooMany", &[&MOST_MAILED.to_string()]), font(FINE), pal().bad);
         }
         for (how, key) in [(Mailing::NotAllowed, "send.mailNotAllowed"), (Mailing::NoAddress, "send.mailNoAddress"), (Mailing::Failed, "send.mailFailed")] {
             let those: Vec<&str> = l.said.iter().filter(|m| m.how == how).map(|m| m.to.as_str()).collect();
             if !those.is_empty() {
-                text(ui, v.words.with(key, &[&those.join(", ")]), font(FINE), BAD);
+                text(ui, v.words.with(key, &[&those.join(", ")]), font(FINE), pal().bad);
             }
         }
         if let Some(no) = l.no {
-            text(ui, if no == No::Why(Why::TooManyTries) { v.t("send.mailEnough") } else { v.said(no) }, font(FINE), BAD);
+            text(ui, if no == No::Why(Why::TooManyTries) { v.t("send.mailEnough") } else { v.said(no) }, font(FINE), pal().bad);
         }
         ui.add_space(20.0);
         let on = !all.is_empty() && !many && !l.busy;

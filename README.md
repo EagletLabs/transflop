@@ -9,6 +9,11 @@ The browser runs an egui client compiled to WebAssembly. Both ship in one image.
 
 [Configuration](docs/CONFIGURATION.md) · [Branding and app menu](docs/BRANDING.md) · [API](docs/API.md)
 
+Use the globe to change language and the palette to choose one of 17 themes. Harbour is the blue
+default. Match system follows your device, using Sand in light mode and Ember in dark mode.
+Both choices are saved in your browser. [Deployment branding](docs/BRANDING.md) can supply a
+fixed theme, custom menu and assets at runtime.
+
 ## Trying it
 
 ```sh
@@ -51,7 +56,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p transflop-web --target wasm32-unknown-unknown -- -D warnings
 ```
 
-The Dutch and English UI strings live in [crates/web/lang](crates/web/lang).
+The Dutch, English, German, French and Spanish UI strings live in [crates/web/lang](crates/web/lang).
 Run `sh ci/try-image.sh transflop` with Docker, curl and bsdtar to test the image locally.
 GitHub Actions runs the Rust checks and container tests on pushes and pull requests.
 
@@ -59,4 +64,5 @@ GitHub Actions runs the Rust checks and container tests on pushes and pull reque
 
 Transflop is licensed under [Apache 2.0](LICENSE). It includes UI elements and wording derived from
 [PsiTransfer](https://github.com/psi-4ward/psitransfer) under its [BSD license](docs/LICENSE-PsiTransfer.txt).
+The palettes and parts of the translations are adapted from [Fileflop](https://github.com/edicorAi/fileflop) under Apache 2.0.
 See [font licenses](assets/fonts) and the [modified tiny_http library](vendor/tiny_http) for third-party notices.

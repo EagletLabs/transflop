@@ -495,10 +495,16 @@ fn go(to: &str) -> Answer {
 /// A small page of its own: the browser is here by itself, without the app around it. It never tries again by itself.
 fn sorry(req: Request, app: &App, status: u16, what: &str, to: &str, cookie: Option<tiny_http::Header>) {
     warning!("a sign-in failed: {what}");
-    // (Dutch for everyone, whatever the browser asks for, until the page's own switch says English.)
-    let english = crate::sessions::cookie(&req, "lang") == Some("en");
-    let (lang, words, again) = if !english { ("nl", "Het inloggen is niet gelukt.", "Probeer het opnieuw") } else { ("en", "Signing in didn't work.", "Try again") };
-    let html = format!("<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{}</title><p>{words}</p><p><a href=\"/sign-in?to={}\">{again}</a></p></html>", app.branding.html_name(), encode(to));
+    let language = crate::sessions::language(&req);
+    let lang = language.code();
+    let (words, again) = language.pick([
+        ("Het inloggen is niet gelukt.", "Probeer het opnieuw"),
+        ("Signing in didn't work.", "Try again"),
+        ("Die Anmeldung ist fehlgeschlagen.", "Erneut versuchen"),
+        ("La connexion a échoué.", "Réessayer"),
+        ("No se ha podido iniciar sesión.", "Volver a intentarlo"),
+    ]);
+    let html = format!("<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{}</title><p>{words}</p><p><a href=\"/sign-in?to={}\">{again}</a></p></html>", app.branding().html_name(), encode(to));
     let mut r = Response::from_data(html.into_bytes())
         .with_status_code(status)
         .with_header(header("Content-Type", "text/html; charset=utf-8"))

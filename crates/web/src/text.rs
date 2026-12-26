@@ -168,8 +168,8 @@ impl Reading {
                     // often a password.)
                     let mut shown = whole.as_str();
                     let wide = ui.available_width();
-                    let field = egui::TextEdit::multiline(&mut shown).id(Id::unique("text to read")).font(mono(USUAL)).text_color(INK).desired_width(wide).desired_rows(3);
-                    ui.add(field.frame(egui::Frame::new().fill(GROUND).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(ROUND_SMALL).inner_margin(14)));
+                    let field = egui::TextEdit::multiline(&mut shown).id(Id::unique("text to read")).font(mono(USUAL)).text_color(pal().ink).desired_width(wide).desired_rows(3);
+                    ui.add(field.frame(egui::Frame::new().fill(pal().ground).stroke(egui::Stroke::new(1.0, pal().line)).corner_radius(ROUND_SMALL).inner_margin(14)));
                     return;
                 }
                 if matches!(self.no, Some(No::Why(Why::Gone | Why::Busy))) {

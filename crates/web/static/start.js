@@ -11,14 +11,26 @@ window.transferKeepLanguage = (code) => {
   document.cookie = `lang=${code}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
   document.documentElement.lang = code;
 };
-const english = window.transferLanguage() === "en";
-document.documentElement.lang = english ? "en" : "nl";
+const languages = ["nl", "en", "de", "fr", "es"];
+const language = () => Math.max(0, languages.indexOf(window.transferLanguage()));
+document.documentElement.lang = languages[language()];
+
+// Storage can be blocked in a private window. The choice still works for this page.
+window.transferTheme = () => {
+  try { return localStorage.getItem("transflop.theme") || ""; } catch { return ""; }
+};
+window.transferKeepTheme = (id) => {
+  try { localStorage.setItem("transflop.theme", id); } catch { /* session only */ }
+};
+const dark = window.matchMedia("(prefers-color-scheme: dark)");
+window.transferDark = () => dark.matches;
 
 const loading = document.getElementById("loading");
 const say = (text) => { document.getElementById("loading-text").textContent = text; loading.style.display = "flex"; };
 
 const brand = document.title;
-if (english) say(brand + " is loading…");
+say([`${brand} wordt geladen…`, `${brand} is loading…`, `${brand} wird geladen…`,
+  `Chargement de ${brand}…`, `Cargando ${brand}…`][language()]);
 
 // A picture's pixels, read by the browser's own decoder: [width, height, RGBA], at most `most` wide or high.
 window.transferDecode = async (from, most) => {
@@ -215,11 +227,14 @@ try {
     if (wrong) {
       clearInterval(watch);
       console.error(wrong);
-      say(window.transferLanguage() === "en" ? "Something went wrong on this page. Load it again." : "Er ging iets mis op deze pagina. Laad de pagina opnieuw.");
+      say(["Er ging iets mis op deze pagina. Laad de pagina opnieuw.", "Something went wrong on this page. Load it again.",
+        "Etwas ist schiefgegangen. Laden Sie die Seite neu.", "Une erreur est survenue. Rechargez la page.",
+        "Algo ha salido mal. Vuelva a cargar la página."][language()]);
     }
   }, 1000);
 } catch (e) {
   console.error(e);
-  say(english ? "This page can't be shown. " + brand + " needs a recent browser with WebGL."
-    : "Deze pagina kan niet worden getoond. " + brand + " heeft een recente browser met WebGL nodig.");
+  say(brand + [" heeft een recente browser met WebGL nodig.", " needs a recent browser with WebGL.",
+    " benötigt einen aktuellen Browser mit WebGL.", " nécessite un navigateur récent avec WebGL.",
+    " necesita un navegador reciente con WebGL."][language()]);
 }

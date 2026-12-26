@@ -33,6 +33,7 @@ mod settings;
 mod terms;
 mod text;
 mod theme;
+mod themes;
 mod uploads;
 mod widgets;
 

@@ -1,5 +1,4 @@
-//! The words on the page: Dutch, or English when someone chose that in the bar (a cookie remembers it). What the browser
-//! asks for makes no difference.
+//! The browser remembers the chosen language in a cookie shared with the server.
 //!
 //! They are in `lang/<part>/<language>.json`: `frame` is what is around every screen, the settings and the label's
 //! settings; `send`, `screens` and `admin` belong to those screens. In all but `frame` every key starts with the
@@ -12,29 +11,7 @@ use crate::net::{self, Said};
 use std::cell::Cell;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Lang {
-    Nl,
-    En,
-}
-
-impl Lang {
-    pub fn label(self, label: &transflop_shared::branding::Label) -> &str {
-        match self { Lang::Nl => &label.nl, Lang::En => &label.en }
-    }
-
-    /// What the cookie says; without one, or with something else in it: Dutch.
-    pub fn of(cookie: &str) -> Lang {
-        if cookie == "en" { Lang::En } else { Lang::Nl }
-    }
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Lang::Nl => "nl",
-            Lang::En => "en",
-        }
-    }
-}
+pub use transflop_shared::lang::Lang;
 
 macro_rules! words {
     ($code:literal) => {
@@ -46,15 +23,17 @@ macro_rules! words {
         ]
     };
 }
-const NL: [(&str, &str); 4] = words!("nl");
-const EN: [(&str, &str); 4] = words!("en");
+type Files = [(&'static str, &'static str); 4];
+const EN: Files = words!("en");
+fn files(lang: Lang) -> Files {
+    lang.pick([words!("nl"), EN, words!("de"), words!("fr"), words!("es")])
+}
 
-/// Both languages, and which of them is spoken now. Every `View` has the same one, also that of work that was under
+/// The languages, and which of them is spoken now. Every `View` has the same one, also that of work that was under
 /// way when the language changed.
 pub struct Words {
     now: Cell<Lang>,
-    nl: HashMap<String, String>,
-    en: HashMap<String, String>,
+    catalogs: [std::cell::OnceCell<HashMap<String, String>>; Lang::ALL.len()],
 }
 
 fn read(files: &[(&str, &str)]) -> HashMap<String, String> {
@@ -63,20 +42,21 @@ fn read(files: &[(&str, &str)]) -> HashMap<String, String> {
 
 impl Words {
     pub fn new(now: Lang) -> Words {
-        let brand = &crate::branding().brand;
-        let load = |files: &[(&str, &str)], lang: Lang| {
-            let mut entries = read(files);
-            for text in entries.values_mut() {
-                if text.contains("{brand}") {
-                    *text = text.replace("{brand}", &brand.name);
-                }
+        Words { now: Cell::new(now), catalogs: Default::default() }
+    }
+
+    fn catalog(&self, lang: Lang) -> &HashMap<String, String> {
+        self.catalogs[lang as usize].get_or_init(|| {
+            let brand = &crate::branding().brand;
+            let mut entries = read(&files(lang));
+            for text in entries.values_mut().filter(|s| s.contains("{brand}")) {
+                *text = text.replace("{brand}", &brand.name);
             }
             if let Some(label) = &brand.signed_in_as {
                 entries.insert("signedInAs".into(), lang.label(label).into());
             }
             entries
-        };
-        Words { now: Cell::new(now), nl: load(&NL, Lang::Nl), en: load(&EN, Lang::En) }
+        })
     }
 
     pub fn lang(&self) -> Lang {
@@ -89,8 +69,7 @@ impl Words {
     }
 
     fn find(&self, key: &str) -> Option<&str> {
-        let own = if self.lang() == Lang::Nl { &self.nl } else { &self.en };
-        own.get(key).map(|s| s.as_str())
+        self.catalog(self.lang()).get(key).map(|s| s.as_str())
     }
 
     /// The words of a key; `t("...")` with the key written out, so the test finds it.
@@ -150,7 +129,7 @@ impl Words {
             unit += 1;
         }
         let said = if unit == 0 || unit == 1 && n >= 9.95 { format!("{n:.0}") } else { format!("{n:.1}") };
-        let said = if self.lang() == Lang::Nl { said.replace('.', ",") } else { said };
+        let said = if self.lang() != Lang::En { said.replace('.', ",") } else { said };
         format!("{said} {}", ["kB", "MB", "GB", "TB", "PB"][unit])
     }
 
@@ -170,7 +149,7 @@ impl Words {
         if let Some(round) = said.strip_suffix(".0") {
             said = round.to_string();
         }
-        if self.lang() == Lang::Nl {
+        if self.lang() != Lang::En {
             said = said.replace('.', ",");
         }
         format!("{said} {}", ["kB", "MB", "GB", "TB", "PB"][unit])
@@ -182,8 +161,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dutch_unless_english_was_chosen() {
-        assert_eq!(["", "nl", "en", "de", "en-GB"].map(Lang::of), [Lang::Nl, Lang::Nl, Lang::En, Lang::Nl, Lang::Nl]);
+    fn language_cookie_defaults_to_dutch() {
+        assert_eq!(["", "nl", "en", "de", "en-GB"].map(Lang::of), [Lang::Nl, Lang::Nl, Lang::En, Lang::De, Lang::Nl]);
         let w = Words::new(Lang::of(""));
         assert_eq!(w.t("password"), "Wachtwoord");
         w.speak(Lang::En);
@@ -193,17 +172,20 @@ mod tests {
     }
 
     #[test]
-    fn every_word_is_there_in_dutch_and_english() {
+    fn every_language_has_the_same_keys_and_placeholders() {
         let one = |text: &str, what: &str| -> HashMap<String, String> { serde_json::from_str(text).unwrap_or_else(|why| panic!("{what}: {why}")) };
         let mut seen = HashMap::new();
-        for ((part, nl), (_, en)) in NL.into_iter().zip(EN) {
-            let (nl, en) = (one(nl, part), one(en, part));
-            for k in nl.keys().chain(en.keys()) {
-                let (Some(a), Some(b)) = (nl.get(k), en.get(k)) else { panic!("{part}: {k} is in one of the two languages") };
-                assert!(part == "frame" || k.starts_with(&format!("{part}.")), "{part}: {k} has to begin with {part:?} and a dot");
-                assert_eq!(*seen.entry(k.clone()).or_insert(part), part, "{k} is in two files");
-                assert_eq!(a.matches("%%").count(), b.matches("%%").count(), "{k}");
-                assert!(!a.trim().is_empty() && !b.trim().is_empty(), "{k}");
+        for lang in Lang::ALL {
+            for ((part, local), (_, en)) in files(lang).into_iter().zip(EN) {
+                let (local, en) = (one(local, part), one(en, part));
+                for k in local.keys().chain(en.keys()) {
+                    let (Some(a), Some(b)) = (local.get(k), en.get(k)) else { panic!("{part}: {k} differs between {lang:?} and English") };
+                    assert!(part == "frame" || k.starts_with(&format!("{part}.")), "{part}: {k} has to begin with {part:?} and a dot");
+                    assert_eq!(*seen.entry(k.clone()).or_insert(part), part, "{k} is in two files");
+                    assert_eq!(a.matches("%%").count(), b.matches("%%").count(), "{k}");
+                    assert_eq!(a.matches("{brand}").count(), b.matches("{brand}").count(), "{k}");
+                    assert!(!a.trim().is_empty() && !b.trim().is_empty(), "{k}");
+                }
             }
         }
     }
@@ -241,7 +223,7 @@ mod tests {
         ];
         for bytes in fonts {
             let face = ttf_parser::Face::parse(bytes, 0).unwrap();
-            for c in read(&NL).values().chain(read(&EN).values()).flat_map(|v| v.chars().collect::<Vec<_>>()) {
+            for c in Lang::ALL.into_iter().flat_map(|lang| read(&files(lang)).into_values()).flat_map(|v| v.chars().collect::<Vec<_>>()) {
                 assert!(face.glyph_index(c).is_some(), "{c:?}");
             }
         }

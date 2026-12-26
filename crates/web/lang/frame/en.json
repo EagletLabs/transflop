@@ -1,4 +1,7 @@
 {
+ "language": "Language",
+ "theme": "Theme",
+ "system": "Match system",
  "home": "Transfer",
  "tabSend": "Send files",
  "tabText": "Send text",

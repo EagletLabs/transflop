@@ -33,6 +33,20 @@ pub enum Place {
     Unasked(String),
 }
 
+use transflop_shared::lang::Lang;
+
+// Older encrypted profiles stored a boolean under "english".
+fn profile_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Lang, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved { Code(Lang), English(bool) }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Code(lang) => lang,
+        Saved::English(true) => Lang::En,
+        Saved::English(false) => Lang::Nl,
+    })
+}
+
 /// What is kept about them, sealed. (Their name is kept too: admins see whose a transfer is.)
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
@@ -51,9 +65,8 @@ pub struct Profile {
     /// An admin once refused more: from then on nothing is allowed by itself.
     #[serde(default)]
     pub room_refused: bool,
-    /// They read the page in English, so their mail is too.
-    #[serde(default)]
-    pub english: bool,
+    #[serde(default, alias = "english", deserialize_with = "profile_language")]
+    pub language: Lang,
 }
 
 pub struct People {
@@ -105,7 +118,7 @@ impl People {
                 room: None,
                 room_asked: None,
                 room_refused: false,
-                english: false,
+                language: Lang::Nl,
             },
         };
         self.save(&who.id, &p)?;

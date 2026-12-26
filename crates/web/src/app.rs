@@ -569,6 +569,7 @@ impl TransferApp {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        theme::follow_system(ui.ctx());
         // (Fulfilling one can bring another: those wait for the next frame.)
         let wishes = std::mem::take(&mut *self.view.wishes.borrow_mut());
         wishes.into_iter().for_each(|w| self.fulfil(w));
@@ -579,7 +580,7 @@ impl TransferApp {
             net::page_title(&format!("{} - {}", v.t(self.route.title()), crate::branding().brand.name));
         }
         let page = ui.max_rect();
-        ui.painter().rect_filled(page, 0.0, theme::GROUND);
+        ui.painter().rect_filled(page, 0.0, theme::pal().ground);
         egui::ScrollArea::vertical().id_salt(&self.route).auto_shrink([false, false]).show(ui, |ui| {
             ui.set_width(page.width());
             let who = match self.session {
@@ -593,6 +594,7 @@ impl TransferApp {
                 Some(frame::Pressed::Speak(lang)) => {
                     net::keep_language(lang.code());
                     v.words.speak(lang);
+                    if v.me.is_some() { v.me_again(); }
                     // (What is drawn already in this frame is in the other language.)
                     ui.ctx().request_discard("another language");
                 }
@@ -633,7 +635,7 @@ impl TransferApp {
                 widgets::notice(
                     ui,
                     Tone::Warn,
-                    |ui| widgets::rich(ui, &[(v.t("ended"), theme::bold(15.0), theme::INK), (" ", theme::font(15.0), theme::INK), (v.t("endedMore"), theme::font(15.0), theme::INK)]),
+                    |ui| widgets::rich(ui, &[(v.t("ended"), theme::bold(15.0), theme::pal().ink), (" ", theme::font(15.0), theme::pal().ink), (v.t("endedMore"), theme::font(15.0), theme::pal().ink)]),
                     |ui| {
                         if Button::new(v.t("signInAgain")).small().show(ui).clicked() {
                             net::sign_in("/", true);
@@ -707,9 +709,9 @@ pub mod tests {
     /// Draws it as wide as said until it is still, and gives what was drawn last.
     fn draw(ctx: &Context, app: &mut TransferApp, wide: f32) -> Vec<ClippedShape> {
         let mut last = Vec::new();
-        for n in 0..5 {
+        for _ in 0..5 {
             let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, 6000.0));
-            let input = egui::RawInput { screen_rect: Some(screen), time: Some(n as f64), focused: true, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(ctx.input(|i| i.time) + 0.05), focused: true, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| app.show(ui));
             out.textures_delta.clear();
             last = out.shapes;
@@ -792,7 +794,7 @@ pub mod tests {
     #[test]
     fn nothing_is_wider_than_the_page() {
         for wide in [360.0, 390.0, 601.0, 900.0, 901.0, 1024.0] {
-            for language in [Lang::Nl, Lang::En] {
+            for language in Lang::ALL {
                 for path in PATHS {
                     let ctx = Context::default();
                     let mut app = page(&ctx, language, path, if path == "/signed-out" { None } else { Some(me()) });
@@ -843,11 +845,37 @@ pub mod tests {
             let (dutch, english) = if signed_in { ("Mijn transfers", "My transfers") } else { ("Inloggen", "Sign in") };
             let said = words_in(&draw(&ctx, &mut app, 360.0));
             assert!(said.contains(dutch) && !said.contains(english));
-            press(&ctx, &mut app, 360.0, "EN");
+            press(&ctx, &mut app, 360.0, "NL");
+            press(&ctx, &mut app, 360.0, "English");
             let said = words_in(&draw(&ctx, &mut app, 360.0));
             assert!(said.contains(english) && !said.contains(dutch));
-            press(&ctx, &mut app, 360.0, "NL");
+            press(&ctx, &mut app, 360.0, "EN");
+            press(&ctx, &mut app, 360.0, "Nederlands");
             assert!(words_in(&draw(&ctx, &mut app, 360.0)).contains(dutch));
+        }
+    }
+
+    #[test]
+    fn choose_languages_and_themes() {
+        let ctx = Context::default();
+        let mut app = page(&ctx, Lang::Nl, "/", Some(me()));
+        for language in Lang::ALL.into_iter().skip(1) {
+            let code = app.view.words.lang().code().to_uppercase();
+            press(&ctx, &mut app, 390.0, &code);
+            press(&ctx, &mut app, 390.0, language.name());
+            assert_eq!(app.view.words.lang(), language);
+        }
+        assert_eq!(theme::choice(), "harbour");
+        press(&ctx, &mut app, 390.0, "\u{f53f}");
+        press(&ctx, &mut app, 390.0, "Ink");
+        assert_eq!(theme::choice(), "ink");
+        assert_eq!(theme::resolve("auto", true).id, "ember");
+        assert_eq!(theme::resolve("auto", false).id, "sand");
+        for t in &crate::themes::THEMES {
+            theme::choose(&ctx, t.id);
+            assert!(!draw(&ctx, &mut app, 390.0).is_empty());
+            assert_eq!(theme::pal().ground, theme::rgb(t.bg));
+            assert_eq!(ctx.theme() == egui::Theme::Dark, t.dark);
         }
     }
 
@@ -867,7 +895,7 @@ pub mod tests {
         let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         for (n, event) in [egui::Event::PointerMoved(pos), button(true), button(false), egui::Event::PointerGone].into_iter().enumerate() {
             let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, 6000.0));
-            let input = egui::RawInput { screen_rect: Some(screen), time: Some(10.0 + n as f64 * 0.05), focused: true, events: vec![event], ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(ctx.input(|i| i.time) + (n + 1) as f64 * 0.025), focused: true, events: vec![event], ..Default::default() };
             ctx.run_ui(input, |ui| app.show(ui)).textures_delta.clear();
         }
     }
@@ -914,9 +942,9 @@ pub mod tests {
         let mut view = page(&ctx, lang, "/", None).view;
         (view.config, view.me) = (Rc::new(config()), Some(Rc::new(me())));
         let mut last = Vec::new();
-        for n in 0..5 {
+        for _ in 0..5 {
             let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(wide, 6000.0));
-            let input = egui::RawInput { screen_rect: Some(screen), time: Some(n as f64), focused: true, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(ctx.input(|i| i.time) + 0.05), focused: true, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 let place = Rect::from_min_size(pos2(16.0, 0.0), vec2(wide - 32.0, f32::INFINITY));
                 ui.scope_builder(UiBuilder::new().max_rect(place).layout(Layout::top_down(egui::Align::Min)), |ui| {
@@ -963,9 +991,11 @@ pub mod tests {
         draw(&ctx, &mut app, 1400.0);
         assert_eq!(*again.borrow(), 1);
 
-        press(&ctx, &mut app, 1400.0, "NL");
-        assert!(app.made.contains_key(&Route::Send));
         press(&ctx, &mut app, 1400.0, "EN");
+        press(&ctx, &mut app, 1400.0, "Nederlands");
+        assert!(app.made.contains_key(&Route::Send));
+        press(&ctx, &mut app, 1400.0, "NL");
+        press(&ctx, &mut app, 1400.0, "English");
 
         app.view.wish(Wish::Me(None));
         let words = words_in(&draw(&ctx, &mut app, 1400.0));

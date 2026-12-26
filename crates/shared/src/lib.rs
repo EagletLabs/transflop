@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod api;
 pub mod branding;
+pub mod lang;
 
 /// Every request that changes something carries this header: a page on another site can't send it.
 pub const HEADER: &str = "X-Transfer-Request";

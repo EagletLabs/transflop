@@ -3,14 +3,61 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Optional overrides for the light deployment theme.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorRole {
+    Ink,
+    Soft,
+    Deep,
+    Sky,
+    SkyOver,
+    Pale,
+    PaleOver,
+    Ground,
+    Line,
+    PartLine,
+    Dashes,
+    Good,
+    GoodDeep,
+    GoodPale,
+    GoodOver,
+    GoodLine,
+    GoodTile,
+    Warn,
+    WarnLine,
+    Bad,
+    BadPale,
+    BadLine,
+    Off,
+    OffText,
+    Violet,
+    Grey,
+    SwitchOff,
+    Track,
+    OnDeepHint,
+    OnDeep,
+    NameFrom,
+    NameTo,
+    Panel,
+    Card,
+    OnPrimary,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Label {
     pub en: String,
     pub nl: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub de: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub es: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
     pub label: Label,
@@ -20,10 +67,12 @@ pub struct Link {
     pub invert: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Brand {
     pub name: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<ColorRole, String>,
     pub accent: String,
     pub hover: String,
     pub bar_hover: String,
@@ -43,9 +92,10 @@ impl Default for Brand {
     fn default() -> Self {
         Self {
             name: "Transflop".into(),
-            accent: "#08756e".into(),
-            hover: "#05635d".into(),
-            bar_hover: "#055751".into(),
+            colors: BTreeMap::new(),
+            accent: "#3b5bdb".into(),
+            hover: "#2f47b0".into(),
+            bar_hover: "#293e99".into(),
             logo: None,
             favicon: None,
             font: None,
@@ -54,6 +104,9 @@ impl Default for Brand {
             menu_label: Label {
                 en: "Apps".into(),
                 nl: "Apps".into(),
+                de: Some("Apps".into()),
+                fr: Some("Applications".into()),
+                es: Some("Aplicaciones".into()),
             },
             menu_icon: None,
             shortcuts: vec![],
@@ -63,10 +116,12 @@ impl Default for Brand {
     }
 }
 
-/// One snapshot per server start. Only referenced, validated assets are included.
+/// One complete snapshot. Only referenced, validated assets are included.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Bundle {
     pub brand: Brand,
+    #[serde(default)]
+    pub custom: bool,
     pub assets: BTreeMap<String, String>,
 }
 

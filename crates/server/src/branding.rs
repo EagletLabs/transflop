@@ -1,8 +1,79 @@
-//! Load the mounted package once. Never serve a directory or take filenames from HTTP.
+//! Publish complete, validated snapshots of the mounted package. Never serve a directory or take filenames from HTTP.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use transflop_shared::branding::{Brand, Bundle, Label};
 use sha2::{Digest, Sha256};
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
+};
+use transflop_shared::branding::{Brand, Bundle, Label};
+
+// Projected ConfigMaps swap ..data atomically. Also support bind mounts and in-place edits.
+type Revision = Vec<(std::ffi::OsString, SystemTime, u64)>;
+
+fn revision(dir: &Path) -> std::io::Result<Revision> {
+    let mut files = vec![];
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        let meta = std::fs::metadata(entry.path())?;
+        if meta.is_file() || entry.file_name() == "..data" {
+            files.push((entry.file_name(), meta.modified()?, meta.len()));
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+pub struct Packages(Mutex<Snapshot>);
+
+struct Snapshot {
+    package: Arc<Branding>,
+    revision: Revision,
+    checked: Instant,
+}
+
+impl Packages {
+    pub fn new(dir: Option<&Path>) -> Result<Self, String> {
+        let revision = dir
+            .map(revision)
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let package = Branding::load(dir.filter(|_| !revision.is_empty()))?;
+        Ok(Self(Mutex::new(Snapshot {
+            package: Arc::new(package),
+            revision,
+            checked: Instant::now(),
+        })))
+    }
+
+    pub fn current(&self, dir: Option<&Path>) -> Arc<Branding> {
+        let mut current = crate::store::lock(&self.0);
+        #[cfg(not(test))]
+        let interval = Duration::from_secs(2);
+        #[cfg(test)]
+        let interval = Duration::ZERO;
+        if let Some(dir) = dir.filter(|_| current.checked.elapsed() >= interval) {
+            current.checked = Instant::now();
+            if let Some(files) = revision(dir)
+                .ok()
+                .filter(|files| *files != current.revision)
+            {
+                let next = Branding::load((!files.is_empty()).then_some(dir));
+                // A second update during decoding should be retried on the next request.
+                if revision(dir).as_ref().ok() == Some(&files) {
+                    match next {
+                        Ok(brand) => current.package = Arc::new(brand),
+                        Err(why) => warning!("ignoring invalid branding update: {why}"),
+                    }
+                    current.revision = files;
+                }
+            }
+        }
+        Arc::clone(&current.package)
+    }
+}
 
 pub struct Branding {
     pub name: String,
@@ -46,7 +117,11 @@ fn validate(b: &Brand) -> Result<(), String> {
     let text = |s: &str| {
         !s.trim().is_empty() && s.chars().count() <= 100 && !s.chars().any(char::is_control)
     };
-    let label = |l: &Label| text(&l.en) && text(&l.nl);
+    let label = |l: &Label| {
+        transflop_shared::lang::Lang::ALL
+            .iter()
+            .all(|lang| text(lang.label(l)))
+    };
     if !text(&b.name)
         || b.name.chars().count() > 40
         || b.name.contains("%%")
@@ -56,7 +131,10 @@ fn validate(b: &Brand) -> Result<(), String> {
     {
         return Err("invalid product name (1–40 characters, safe for filenames)".into());
     }
-    for color in [&b.accent, &b.hover, &b.bar_hover] {
+    for color in [&b.accent, &b.hover, &b.bar_hover]
+        .into_iter()
+        .chain(b.colors.values())
+    {
         if color.len() != 7
             || !color.starts_with('#')
             || !color[1..].bytes().all(|c| c.is_ascii_hexdigit())
@@ -67,7 +145,10 @@ fn validate(b: &Brand) -> Result<(), String> {
     if !label(&b.menu_label)
         || b.home.as_ref().is_some_and(|l| !label(l))
         || b.signed_in_as.as_ref().is_some_and(|l| {
-            !label(l) || [&l.en, &l.nl].iter().any(|s| s.matches("%%").count() != 1)
+            !label(l)
+                || transflop_shared::lang::Lang::ALL
+                    .iter()
+                    .any(|lang| lang.label(l).matches("%%").count() != 1)
         })
     {
         return Err("invalid label or missing %% in signed_in_as".into());
@@ -135,6 +216,7 @@ impl Branding {
                 }
                 favicon = Some(icon);
             }
+            bundle.custom = b != Brand::default();
             bundle.brand = b;
         }
         let json = serde_json::to_vec(&bundle).map_err(|e| e.to_string())?;

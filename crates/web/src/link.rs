@@ -68,16 +68,16 @@ pub fn show_with(ui: &mut Ui, v: &View, r: &Ready, beside: impl FnOnce(&mut Ui),
 fn draw_code(ui: &mut Ui, v: &View, code: &egui::TextureHandle, wide: f32) {
     let (rect, r) = ui.allocate_exact_size(vec2(wide, wide), Sense::hover());
     r.widget_info(|| WidgetInfo::labeled(Role::Image, true, v.t("send.qrCode")));
-    ui.painter().rect(rect, 10, WHITE, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    ui.painter().rect(rect, 10, WHITE, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     ui.painter().image(code.id(), rect.shrink(2.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), WHITE);
 }
 
 fn words(ui: &mut Ui, v: &View, r: &Ready, url: &str, beside: impl FnOnce(&mut Ui)) {
     let short = url.split_once("://").map_or(url, |(_, rest)| rest);
     // (On one line where smaller letters make that possible; else in two, on a phone.)
-    let fits = |size: &f32| ui.painter().layout_no_wrap(short.into(), bold(*size), DEEP).size().x <= ui.available_width();
+    let fits = |size: &f32| ui.painter().layout_no_wrap(short.into(), bold(*size), pal().deep).size().x <= ui.available_width();
     let size = [21.0, 20.0, 19.0, 18.0, 17.0].into_iter().find(fits).unwrap_or(17.0);
-    text(ui, short, bold(size), DEEP);
+    text(ui, short, bold(size), pal().deep);
     ui.add_space(16.0);
     row(ui, 10.0, |ui| {
         if Button::new(v.t("send.copyLink")).blue().show(ui).clicked() {
@@ -101,7 +101,7 @@ fn words(ui: &mut Ui, v: &View, r: &Ready, url: &str, beside: impl FnOnce(&mut U
         ui.add_space(16.0);
         let words = |ui: &mut Ui| {
             fine(ui, v.t("send.passwordApart"));
-            text(ui, password, mono(FINE), INK);
+            text(ui, password, mono(FINE), pal().ink);
         };
         notice(ui, Tone::Plain, words, |ui| {
             if Button::new(v.t("send.copyPassword")).small().show(ui).clicked() {

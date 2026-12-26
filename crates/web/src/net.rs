@@ -107,6 +107,12 @@ mod browser {
         fn js_title(title: &str);
         #[wasm_bindgen(js_namespace = window, js_name = transferLanguage)]
         fn js_language() -> String;
+        #[wasm_bindgen(js_namespace = window, js_name = transferTheme)]
+        pub fn theme() -> String;
+        #[wasm_bindgen(js_namespace = window, js_name = transferKeepTheme)]
+        pub fn keep_theme(id: &str);
+        #[wasm_bindgen(js_namespace = window, js_name = transferDark)]
+        pub fn system_dark() -> bool;
         #[wasm_bindgen(js_namespace = window, js_name = transferKeepLanguage)]
         fn js_keep_language(code: &str);
         #[wasm_bindgen(js_namespace = window, js_name = transferSignIn)]
@@ -255,7 +261,7 @@ mod browser {
         web_sys::window().is_none_or(|w| w.navigator().on_line())
     }
 
-    /// The language someone chose here before ("nl", "en"), or nothing.
+    /// The language someone chose here before (a two-letter code), or nothing.
     pub fn language() -> String {
         js_language()
     }
@@ -400,6 +406,9 @@ mod nowhere {
         String::new()
     }
     pub fn keep_language(_: &str) {}
+    pub fn theme() -> String { String::new() }
+    pub fn keep_theme(_: &str) {}
+    pub fn system_dark() -> bool { false }
     pub fn address() -> (String, String) {
         Default::default()
     }

@@ -40,7 +40,7 @@ impl Gallery {
                 Button::new("Add folder").small().show(ui);
             });
             pad(ui, 20.0, 0.0, |ui| {
-                let words = |ui: &mut Ui| rich(ui, &[("13 photos show where they were taken.", bold(USUAL), INK), (" Anyone with the link could read the location.", font(USUAL), INK)]);
+                let words = |ui: &mut Ui| rich(ui, &[("13 photos show where they were taken.", bold(USUAL), pal().ink), (" Anyone with the link could read the location.", font(USUAL), pal().ink)]);
                 notice(ui, Tone::Warn, words, |ui| {
                     Button::new("Remove location").small().show(ui);
                     flat(ui, "Keep");

@@ -300,6 +300,9 @@ fn the_servers_own_page_is_dutch_until_switched() {
     let said = |headers: &[(&str, &str)]| String::from_utf8(s.ask("GET", "/oidc-callback?state=x&code=y", headers, b"").body).unwrap();
     assert!(said(&[("Accept-Language", "en")]).contains("Het inloggen is niet gelukt."));
     assert!(said(&[("Cookie", "lang=en")]).contains("Signing in didn't work."));
+    for (lang, message) in [("de", "Erneut versuchen"), ("fr", "Réessayer"), ("es", "Volver a intentarlo")] {
+        assert!(said(&[("Cookie", &format!("lang={lang}"))]).contains(message));
+    }
     assert!(said(&[("Cookie", "lang=nl")]).contains("<html lang=\"nl\">"));
 }
 

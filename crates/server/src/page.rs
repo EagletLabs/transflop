@@ -39,7 +39,7 @@ fn mark(web: &Path, branding: &str) -> String {
 /// Sends a file of the page. An address that is no file is a transfer's (`/k3v9…`) or `/admin`: the page itself,
 /// which finds out what to show.
 pub fn send(req: Request, app: &App, path: &str) {
-    let brand = &app.branding;
+    let brand = app.branding();
     if matches!(path, "/branding.json" | "/favicon.ico") {
         let (bytes, mime) = match (path, &brand.favicon) {
             ("/branding.json", _) => (brand.json.clone(), "application/json"),
@@ -65,7 +65,7 @@ pub fn send(req: Request, app: &App, path: &str) {
         return;
     };
     let index = name == "index.html";
-    let tag = format!("\"{}\"", if index { mark(&app.settings.web, &app.branding.stamp) } else { own });
+    let tag = format!("\"{}\"", if index { mark(&app.settings.web, &brand.stamp) } else { own });
     let same = asked(&req, "If-None-Match").is_some_and(|m| m.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
     let dress = |r: Response<Box<dyn std::io::Read + Send>>| {
         let r = r.with_header(header("ETag", &tag)).with_header(header("Cache-Control", "no-cache")).with_header(header("Vary", "Accept-Encoding"));

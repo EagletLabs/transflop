@@ -104,12 +104,12 @@ pub fn one_line(ui: &Ui, words: &str, font: FontId, color: Color32, wide: f32) -
 }
 
 fn width_of(ui: &Ui, words: &str, font: FontId) -> f32 {
-    ui.painter().layout_no_wrap(words.to_string(), font, INK).size().x
+    ui.painter().layout_no_wrap(words.to_string(), font, pal().ink).size().x
 }
 
 fn put(ui: &Ui, at: Pos2, align: Align2, galley: Arc<Galley>) {
     let rect = align.anchor_size(at, galley.size());
-    ui.painter().galley(rect.min, galley, INK);
+    ui.painter().galley(rect.min, galley, pal().ink);
 }
 
 /// Words that are painted, and can be selected and copied like those of a label. (What is on a button can't.)
@@ -120,7 +120,7 @@ fn put_said(ui: &mut Ui, at: Pos2, align: Align2, galley: Arc<Galley>) -> Respon
     let id = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
     let r = ui.interact(rect, id, sense - Sense::FOCUSABLE);
-    egui::text_selection::LabelSelectionState::label_text_selection(ui, &r, rect.min, galley, INK, Stroke::NONE);
+    egui::text_selection::LabelSelectionState::label_text_selection(ui, &r, rect.min, galley, pal().ink, Stroke::NONE);
     r
 }
 
@@ -271,20 +271,20 @@ pub fn text(ui: &mut Ui, words: impl Into<String>, font: FontId, color: Color32)
 }
 
 pub fn usual(ui: &mut Ui, words: impl Into<String>) -> Response {
-    text(ui, words, font(USUAL), INK)
+    text(ui, words, font(USUAL), pal().ink)
 }
 
 pub fn strong(ui: &mut Ui, words: impl Into<String>) -> Response {
-    text(ui, words, bold(USUAL), INK)
+    text(ui, words, bold(USUAL), pal().ink)
 }
 
 pub fn fine(ui: &mut Ui, words: impl Into<String>) -> Response {
-    text(ui, words, font(FINE), SOFT)
+    text(ui, words, font(FINE), pal().soft)
 }
 
 pub fn title(ui: &mut Ui, words: impl Into<String>) -> Response {
     let size = if phone(ui) { 29.0 } else { 38.0 };
-    let words = RichText::new(words).font(house(size)).color(DEEP).line_height(Some((size * 1.15f32).round()));
+    let words = RichText::new(words).font(house(size)).color(pal().deep).line_height(Some((size * 1.15f32).round()));
     ui.add(egui::Label::new(words).wrap())
 }
 
@@ -308,14 +308,14 @@ pub fn headed(ui: &mut Ui, words: &str, small: &str) {
 }
 
 pub fn heading(ui: &mut Ui, words: impl Into<String>) -> Response {
-    text(ui, words, house(21.0), DEEP)
+    text(ui, words, house(21.0), pal().deep)
 }
 
 pub fn lead(ui: &mut Ui, words: impl Into<String>) {
     ui.add_space(8.0);
     ui.scope(|ui| {
         ui.set_max_width(ui.available_width().min(467.0));
-        text(ui, words, font(USUAL), SOFT);
+        text(ui, words, font(USUAL), pal().soft);
     });
 }
 
@@ -329,9 +329,9 @@ pub fn rich(ui: &mut Ui, parts: &[(&str, FontId, Color32)]) -> Response {
 }
 
 pub fn key_cap(ui: &mut Ui, key: &str) {
-    let galley = ui.painter().layout_no_wrap(key.into(), mono(13.0), INK);
+    let galley = ui.painter().layout_no_wrap(key.into(), mono(13.0), pal().ink);
     let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
-    ui.painter().rect(rect, 4, WHITE, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    ui.painter().rect(rect, 4, pal().card, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     put(ui, rect.center(), Align2::CENTER_CENTER, galley);
 }
 
@@ -371,8 +371,8 @@ pub fn sheet<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     if rect.height() > own {
         ui.add_space(rect.height() - own);
     }
-    ui.painter().set(ground, Shape::rect_filled(rect, ROUND, WHITE));
-    ui.painter().rect_stroke(rect, ROUND, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    ui.painter().set(ground, Shape::rect_filled(rect, ROUND, pal().card));
+    ui.painter().rect_stroke(rect, ROUND, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     r.inner
 }
 
@@ -427,7 +427,7 @@ pub fn beside(ui: &mut Ui, gap: f32, parts: &[f32], mut body: impl FnMut(&mut Ui
 /// The line between two parts of a sheet.
 pub fn part_line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect.shrink2(vec2(1.0, 0.0)), 0.0, PART_LINE);
+    ui.painter().rect_filled(rect.shrink2(vec2(1.0, 0.0)), 0.0, pal().part_line);
 }
 
 pub fn part<R>(ui: &mut Ui, x: f32, y: f32, body: impl FnOnce(&mut Ui) -> R) -> R {
@@ -458,7 +458,7 @@ pub fn sheet_foot(ui: &mut Ui, words: &str) {
     let mut rect = r.shrink2(vec2(1.0, 0.0));
     (rect.min.y, rect.max.y) = (r.min.y + 1.0, r.max.y - 1.0);
     let low = ROUND - 1;
-    ui.painter().set(ground, Shape::rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: low, se: low }, GROUND));
+    ui.painter().set(ground, Shape::rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: low, se: low }, pal().ground));
 }
 
 pub fn label<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
@@ -470,11 +470,11 @@ pub fn label<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     });
     let rect = Rect::from_min_size(r.response.rect.min, vec2(wide, r.response.rect.height()));
     // (The mock's shadow is 18 smaller than the label on every side, which only shows it below.)
-    let shadow = egui::Shadow { offset: [0, 14], blur: 68, spread: 0, color: DEEP.gamma_multiply(0.33) };
+    let shadow = egui::Shadow { offset: [0, 14], blur: 68, spread: 0, color: pal().panel.gamma_multiply(0.33) };
     let shapes = vec![
         shadow.as_shape(rect.shrink(18.0), ROUND).into(),
-        Shape::rect_filled(rect, ROUND, WHITE),
-        Shape::rect_stroke(rect, ROUND, Stroke::new(1.0, LINE), StrokeKind::Outside),
+        Shape::rect_filled(rect, ROUND, pal().card),
+        Shape::rect_stroke(rect, ROUND, Stroke::new(1.0, pal().line), StrokeKind::Outside),
     ];
     ui.painter().set(ground, Shape::Vec(shapes));
     r.inner
@@ -484,15 +484,15 @@ pub fn label_head<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     let ground = ui.painter().add(Shape::Noop);
     let r = ui.scope(|ui| {
         ui.visuals_mut().text_cursor.stroke.color = WHITE;
-        ui.visuals_mut().selection.bg_fill = SKY;
+        ui.visuals_mut().selection.bg_fill = pal().sky;
         // (The colour of a field's hint: egui takes no other.)
-        ui.visuals_mut().weak_text_color = Some(ON_DEEP_HINT);
+        ui.visuals_mut().weak_text_color = Some(pal().on_deep_hint);
         ui.add_space(18.0);
         let inner = pad(ui, 22.0, 0.0, body);
         ui.add_space(20.0);
         inner
     });
-    ui.painter().set(ground, Shape::rect_filled(r.response.rect, CornerRadius { nw: ROUND, ne: ROUND, sw: 0, se: 0 }, DEEP));
+    ui.painter().set(ground, Shape::rect_filled(r.response.rect, CornerRadius { nw: ROUND, ne: ROUND, sw: 0, se: 0 }, pal().panel));
     r.inner
 }
 
@@ -500,7 +500,7 @@ pub fn label_words(ui: &mut Ui, name: &str, message: &str) {
     ui.add(egui::Label::new(RichText::new(name).font(house(25.0)).color(WHITE).line_height(Some(30.0))).wrap());
     if !message.is_empty() {
         ui.add_space(4.0);
-        text(ui, message, font(USUAL), ON_DEEP);
+        text(ui, message, font(USUAL), pal().on_deep);
     }
 }
 
@@ -537,11 +537,11 @@ pub fn perforation(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 2.0), Sense::hover());
     let p = ui.painter();
     let y = rect.center().y;
-    p.extend(Shape::dashed_line(&[pos2(rect.min.x + 16.0, y), pos2(rect.max.x - 16.0, y)], Stroke::new(2.0, LINE), 6.0, 4.0));
+    p.extend(Shape::dashed_line(&[pos2(rect.min.x + 16.0, y), pos2(rect.max.x - 16.0, y)], Stroke::new(2.0, pal().line), 6.0, 4.0));
     // (Half a round hole at each edge, over the label's own edge.)
     for (x, side) in [(rect.min.x - 1.0, 0.0), (rect.max.x + 1.0, -12.0)] {
         let half = p.with_clip_rect(Rect::from_min_size(pos2(x + side, y - 12.0), vec2(12.0, 24.0)).intersect(p.clip_rect()));
-        half.circle(pos2(x, y), 9.5, GROUND, Stroke::new(1.0, LINE));
+        half.circle(pos2(x, y), 9.5, pal().ground, Stroke::new(1.0, pal().line));
     }
 }
 
@@ -557,10 +557,10 @@ pub enum Tone {
 
 pub fn notice<A, B>(ui: &mut Ui, tone: Tone, words: impl FnOnce(&mut Ui) -> A, buttons: impl FnOnce(&mut Ui) -> B) -> (A, B) {
     let (fill, edge) = match tone {
-        Tone::Plain => (PALE, PALE),
-        Tone::Warn => (WARN, WARN_LINE),
-        Tone::Good => (GOOD_PALE, GOOD_LINE),
-        Tone::Bad => (BAD_PALE, BAD_LINE),
+        Tone::Plain => (pal().pale, pal().pale),
+        Tone::Warn => (pal().warn, pal().warn_line),
+        Tone::Good => (pal().good_pale, pal().good_line),
+        Tone::Bad => (pal().bad_pale, pal().bad_line),
     };
     let wide = ui.available_width();
     Frame::new()
@@ -577,7 +577,7 @@ pub fn notice<A, B>(ui: &mut Ui, tone: Tone, words: impl FnOnce(&mut Ui) -> A, b
 
 /// Something went wrong, in one sentence.
 pub fn wrong(ui: &mut Ui, words: &str) {
-    notice(ui, Tone::Bad, |ui| text(ui, words, bold(USUAL), BAD), |_| {});
+    notice(ui, Tone::Bad, |ui| text(ui, words, bold(USUAL), pal().bad), |_| {});
 }
 
 /// An arrow that points down, or up when open.
@@ -590,28 +590,28 @@ pub fn encrypted(ui: &mut Ui, words: &str, more: &str) {
     let id = ui.next_auto_id().with("folded open");
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let wide = ui.available_width();
-    let galley = ui.painter().layout(words.into(), font(USUAL), GOOD_DEEP, wide - 37.0 - 32.0);
+    let galley = ui.painter().layout(words.into(), font(USUAL), pal().good_deep, wide - 37.0 - 32.0);
     let (rect, r) = ui.allocate_exact_size(vec2(wide, galley.size().y.max(17.0) + 23.0), Sense::click());
     let r = hand(r);
     tell(&r, Role::DisclosureTriangle, true, words);
-    ui.painter().rect_filled(rect, ROUND_SMALL, if r.hovered() { GOOD_OVER } else { GOOD_PALE });
+    ui.painter().rect_filled(rect, ROUND_SMALL, if r.hovered() { pal().good_over } else { pal().good_pale });
     let lock = pos2(rect.min.x + 12.0, rect.center().y - 9.0);
     let bow = (0..=12).map(|n| std::f32::consts::PI * n as f32 / 12.0).map(|a| lock + vec2(7.5 - 3.5 * a.cos(), 5.0 - 3.5 * a.sin()));
     let mut line = vec![lock + vec2(4.0, 8.0)];
     line.extend(bow);
     line.push(lock + vec2(11.0, 8.0));
-    ui.painter().add(Shape::line(line, Stroke::new(2.0, GOOD)));
-    ui.painter().rect_filled(Rect::from_min_size(lock + vec2(1.0, 8.0), vec2(13.0, 9.0)), 2, GOOD);
+    ui.painter().add(Shape::line(line, Stroke::new(2.0, pal().good)));
+    ui.painter().rect_filled(Rect::from_min_size(lock + vec2(1.0, 8.0), vec2(13.0, 9.0)), 2, pal().good);
     put(ui, pos2(rect.min.x + 37.0, rect.center().y), Align2::LEFT_CENTER, galley);
-    fold_mark(ui, pos2(rect.max.x - 19.0, rect.center().y), open, GOOD);
-    ring(ui, &r, ROUND_SMALL, SKY);
+    fold_mark(ui, pos2(rect.max.x - 19.0, rect.center().y), open, pal().good);
+    ring(ui, &r, ROUND_SMALL, pal().sky);
     if r.clicked() {
         open = !open;
         ui.data_mut(|d| d.insert_temp(id, open));
     }
     if open {
         ui.add_space(8.0);
-        Frame::new().stroke(Stroke::new(1.0, GOOD_LINE)).corner_radius(ROUND_SMALL).inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
+        Frame::new().stroke(Stroke::new(1.0, pal().good_line)).corner_radius(ROUND_SMALL).inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
             ui.set_width(wide - 30.0);
             fine(ui, more);
         });
@@ -634,12 +634,12 @@ pub fn drop_area<R>(ui: &mut Ui, high: f32, release: Option<&str>, body: impl Fn
     let high = high.max(inner + side + if small { side } else { side.max(DROP_FOOT + 12.0) });
     // (Not reached with Tab: the buttons in it are.)
     let (rect, r) = ui.allocate_exact_size(vec2(wide, high), Sense::CLICK);
-    ui.painter().rect_filled(rect, ROUND, if release.is_some() { PALE_OVER } else { PALE });
+    ui.painter().rect_filled(rect, ROUND, if release.is_some() { pal().pale_over } else { pal().pale });
     if release.is_some() {
-        ui.painter().rect_stroke(rect, ROUND, Stroke::new(2.0, SKY), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, ROUND, Stroke::new(2.0, pal().sky), StrokeKind::Inside);
     } else if !small {
         let edge = rounded(rect.shrink(1.0), ROUND as f32 - 1.0);
-        ui.painter().extend(Shape::dashed_line(&edge, Stroke::new(2.0, if r.contains_pointer() { SKY } else { DASHES }), 6.0, 4.0));
+        ui.painter().extend(Shape::dashed_line(&edge, Stroke::new(2.0, if r.contains_pointer() { pal().sky } else { pal().dashes }), 6.0, 4.0));
     }
     // (In the middle, but no lower than in a box of the usual height: it stays where it is when what is beside it grows.)
     let top = if small { side } else { ((high - DROP_FOOT - inner) / 2.0).floor().clamp(side, 206.0) };
@@ -660,8 +660,8 @@ pub fn drop_area<R>(ui: &mut Ui, high: f32, release: Option<&str>, body: impl Fn
     }
     if let Some(words) = release {
         let mark = pos2(rect.center().x, at.y + top + 34.0);
-        paint_upload(ui.painter(), mark, SKY, WHITE);
-        let words = one_line(ui, words, house(30.0), DEEP, wide - 2.0 * side);
+        paint_upload(ui.painter(), mark, pal().sky, pal().on_primary);
+        let words = one_line(ui, words, house(30.0), pal().deep, wide - 2.0 * side);
         put(ui, mark + vec2(0.0, 34.0 + 20.0 + 17.0), Align2::CENTER_CENTER, words);
     }
     remember(ui, id, before, now.height().ceil() as i32);
@@ -762,18 +762,18 @@ impl<'a> Button<'a> {
         tell(&r, Role::Button, self.on, self.words);
         let over = self.on && r.hovered();
         let (fill, edge, color) = match self.kind {
-            _ if !self.on => (OFF, OFF, OFF_TEXT),
-            Kind::Blue if over => (SKY_OVER, SKY, WHITE),
-            Kind::Blue => (SKY, SKY, WHITE),
-            Kind::Go if over => (accent_over(), accent(), WHITE),
-            Kind::Go => (accent(), accent(), WHITE),
-            Kind::Danger => (WHITE, if over { BAD } else { LINE }, BAD),
-            Kind::Plain if over => (WHITE, SKY, SKY),
-            Kind::Plain => (WHITE, LINE, INK),
+            _ if !self.on => (pal().off, pal().off, pal().off_text),
+            Kind::Blue if over => (pal().sky_over, pal().sky, pal().on_primary),
+            Kind::Blue => (pal().sky, pal().sky, pal().on_primary),
+            Kind::Go if over => (pal().accent_over, pal().accent, pal().on_primary),
+            Kind::Go => (pal().accent, pal().accent, pal().on_primary),
+            Kind::Danger => (pal().card, if over { pal().bad } else { pal().line }, pal().bad),
+            Kind::Plain if over => (pal().card, pal().sky, pal().sky),
+            Kind::Plain => (pal().card, pal().line, pal().ink),
         };
         ui.painter().rect(rect, ROUND_SMALL, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
-        ring(ui, &r, ROUND_SMALL, SKY);
+        ring(ui, &r, ROUND_SMALL, pal().sky);
         if self.on { hand(r) } else { r }
     }
 }
@@ -784,10 +784,10 @@ pub fn flat(ui: &mut Ui, words: &str) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2((galley.size().x + 18.0).max(36.0), 36.0), Sense::click());
     tell(&r, Role::Button, true, words);
     if r.hovered() {
-        ui.painter().rect_filled(rect, 6, PALE);
+        ui.painter().rect_filled(rect, 6, pal().pale);
     }
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, if r.hovered() { DEEP } else { INK });
-    ring(ui, &r, 6, SKY);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, if r.hovered() { pal().deep } else { pal().ink });
+    ring(ui, &r, 6, pal().sky);
     hand(r)
 }
 
@@ -796,27 +796,27 @@ pub fn cross(ui: &mut Ui, words: &str) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
     tell(&r, Role::Button, true, words);
     if r.hovered() {
-        ui.painter().rect_filled(rect, 6, PALE);
+        ui.painter().rect_filled(rect, 6, pal().pale);
     }
-    let stroke = Stroke::new(1.5, if r.hovered() { DEEP } else { INK });
+    let stroke = Stroke::new(1.5, if r.hovered() { pal().deep } else { pal().ink });
     for d in [vec2(5.0, 5.0), vec2(5.0, -5.0)] {
         ui.painter().line_segment([rect.center() - d, rect.center() + d], stroke);
     }
-    ring(ui, &r, 6, SKY);
+    ring(ui, &r, 6, pal().sky);
     hand(r).on_hover_text(words)
 }
 
 /// Underlined words that do something. `size`: `USUAL` or `FINE`.
 pub fn link(ui: &mut Ui, words: &str, size: f32) -> Response {
-    let galley = ui.painter().layout(words.into(), font(size), SKY_OVER, ui.available_width());
+    let galley = ui.painter().layout(words.into(), font(size), pal().sky_over, ui.available_width());
     let (rect, r) = ui.allocate_exact_size(galley.size(), Sense::click());
     tell(&r, Role::Link, true, words);
     for row in &galley.rows {
         let row = row.rect().translate(rect.min.to_vec2());
-        ui.painter().hline(row.x_range(), row.max.y - 1.0, Stroke::new(1.0, SKY_OVER));
+        ui.painter().hline(row.x_range(), row.max.y - 1.0, Stroke::new(1.0, pal().sky_over));
     }
-    ui.painter().galley(rect.min, galley, SKY_OVER);
-    ring(ui, &r, 3, SKY);
+    ui.painter().galley(rect.min, galley, pal().sky_over);
+    ring(ui, &r, 3, pal().sky);
     hand(r)
 }
 
@@ -852,7 +852,7 @@ pub fn segments<T: Clone + PartialEq>(ui: &mut Ui, now: &mut T, choices: &[(T, S
     };
     let in_row = choices.len().div_ceil(lines);
     let (rect, _) = ui.allocate_exact_size(vec2(wide, 34.0 * lines as f32 + 8.0), Sense::hover());
-    ui.painter().rect(rect, ROUND_SMALL, GROUND, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    ui.painter().rect(rect, ROUND_SMALL, pal().ground, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     let mut at = rect.min + vec2(4.0, 4.0);
     let mut changed = false;
     for (n, (value, words)) in choices.iter().enumerate() {
@@ -862,11 +862,11 @@ pub fn segments<T: Clone + PartialEq>(ui: &mut Ui, now: &mut T, choices: &[(T, S
         let chosen = value == now;
         r.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, chosen, words));
         if chosen {
-            ui.painter().rect_filled(one, 6, SKY);
+            ui.painter().rect_filled(one, 6, pal().sky);
         }
-        let color = if chosen { WHITE } else if r.hovered() { INK } else { SOFT };
+        let color = if chosen { pal().on_primary } else if r.hovered() { pal().ink } else { pal().soft };
         put(ui, one.center(), Align2::CENTER_CENTER, one_line(ui, words, if chosen { bold(FINE) } else { font(FINE) }, color, one.width() - 6.0));
-        ring(ui, &r, 6, SKY);
+        ring(ui, &r, 6, pal().sky);
         if hand(r).clicked() && !chosen {
             *now = value.clone();
             changed = true;
@@ -910,10 +910,10 @@ pub fn options<T: Clone + PartialEq>(ui: &mut Ui, now: &mut T, choices: &[(T, &s
         let rect = Rect::from_min_size(at, vec2(wide, need.max(high)));
         let r = ui.interact(rect, id, Sense::click());
         r.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, chosen, *words));
-        let edge = if chosen { Stroke::new(2.0, SKY) } else { Stroke::new(1.0, if r.hovered() { SKY } else { LINE }) };
-        let shapes = vec![Shape::rect_filled(rect, ROUND_SMALL, if chosen { PALE } else { WHITE }), Shape::rect_stroke(rect, ROUND_SMALL, edge, StrokeKind::Inside)];
+        let edge = if chosen { Stroke::new(2.0, pal().sky) } else { Stroke::new(1.0, if r.hovered() { pal().sky } else { pal().line }) };
+        let shapes = vec![Shape::rect_filled(rect, ROUND_SMALL, if chosen { pal().pale } else { pal().card }), Shape::rect_stroke(rect, ROUND_SMALL, edge, StrokeKind::Inside)];
         ui.painter().set(back, Shape::Vec(shapes));
-        ring(ui, &r, ROUND_SMALL, SKY);
+        ring(ui, &r, ROUND_SMALL, pal().sky);
         if hand(r).clicked() && !chosen {
             *now = value.clone();
             changed = true;
@@ -969,9 +969,9 @@ pub fn switch(ui: &mut Ui, words: &str, on: &mut bool) -> bool {
         *on = !*on;
     }
     let way = ui.ctx().animate_bool(r.id.with("way"), *on);
-    ui.painter().rect_filled(rect, 13, if *on { SKY } else { SWITCH_OFF });
+    ui.painter().rect_filled(rect, 13, if *on { pal().sky } else { pal().switch_off });
     ui.painter().circle_filled(pos2(rect.min.x + 12.5 + 19.0 * way, rect.center().y), 9.5, WHITE);
-    ring(ui, &r, 13, SKY);
+    ring(ui, &r, 13, pal().sky);
     r.clicked()
 }
 
@@ -1035,13 +1035,13 @@ impl<'a> Field<'a> {
     pub fn show(self, ui: &mut Ui, value: &mut String) -> Response {
         let wide = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::hover());
-        let edge = if self.wrong { BAD } else { LINE };
-        ui.painter().rect(rect, ROUND_SMALL, if self.on { WHITE } else { GROUND }, Stroke::new(1.0, edge), StrokeKind::Inside);
+        let edge = if self.wrong { pal().bad } else { pal().line };
+        ui.painter().rect(rect, ROUND_SMALL, if self.on { pal().card } else { pal().ground }, Stroke::new(1.0, edge), StrokeKind::Inside);
         let inner = rect.shrink2(vec2(13.0, 1.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
         child.set_clip_rect(ui.clip_rect().intersect(rect.shrink(1.0)));
         // (A password that was made is to be read whole: a long one gets smaller letters, down to where they can't be read.)
-        let whole = |size: f32| ui.painter().layout_no_wrap(value.clone(), mono(size), INK).size().x <= inner.width() - 2.0;
+        let whole = |size: f32| ui.painter().layout_no_wrap(value.clone(), mono(size), pal().ink).size().x <= inner.width() - 2.0;
         let small = if self.mono && !self.secret { (0..4).map(|n| FINE - n as f32).find(|s| whole(*s)).unwrap_or(FINE - 3.0) } else { FINE };
         let letters = if self.mono { mono(small) } else { font(USUAL) };
         let edit = egui::TextEdit::singleline(value)
@@ -1051,7 +1051,7 @@ impl<'a> Field<'a> {
             .desired_width(inner.width())
             .align(Align2::LEFT_CENTER)
             .font(letters)
-            .text_color(if self.on { INK } else { SOFT })
+            .text_color(if self.on { pal().ink } else { pal().soft })
             .hint_text(RichText::new(self.hint).font(font(USUAL)))
             .password(self.secret)
             .char_limit(self.most)
@@ -1059,7 +1059,7 @@ impl<'a> Field<'a> {
         let mut r = child.add(edit);
         tell(&r, Role::TextInput, self.on, self.hint);
         r.rect = rect;
-        ring(ui, &r, ROUND_SMALL, SKY);
+        ring(ui, &r, ROUND_SMALL, pal().sky);
         r
     }
 
@@ -1095,13 +1095,13 @@ pub fn area(ui: &mut Ui, id: &str, value: &mut String, hint: &str, high: f32, mo
             .desired_width(wide)
             .min_size(vec2(wide, high))
             .font(font(USUAL))
-            .text_color(INK)
+            .text_color(pal().ink)
             .hint_text(RichText::new(hint).font(font(USUAL)))
             .char_limit(most),
     );
     tell(&r, Role::TextInput, true, hint);
     r.rect = Rect::from_min_size(r.rect.min, vec2(wide, r.rect.height().max(high)));
-    ring(ui, &r, ROUND, SKY);
+    ring(ui, &r, ROUND, pal().sky);
     r
 }
 
@@ -1109,8 +1109,8 @@ pub fn area(ui: &mut Ui, id: &str, value: &mut String, hint: &str, high: f32, mo
 // Over the page.
 
 fn floating() -> Frame {
-    let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: DEEP.gamma_multiply(0.25) };
-    Frame::new().fill(WHITE).stroke(Stroke::new(1.0, LINE)).corner_radius(10).shadow(shadow)
+    let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: pal().panel.gamma_multiply(0.25) };
+    Frame::new().fill(pal().card).stroke(Stroke::new(1.0, pal().line)).corner_radius(10).shadow(shadow)
 }
 
 /// What opens under something that is pressed; it closes when something in it is, or beside it, or with Escape.
@@ -1152,11 +1152,11 @@ pub fn menu_item(ui: &mut Ui, words: &str) -> bool {
     tell(&r, Role::Button, true, words);
     in_menu(ui, &r);
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, 6, PALE);
+        ui.painter().rect_filled(rect, 6, pal().pale);
     }
-    put(ui, rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, one_line(ui, words, font(USUAL), INK, wide - 24.0));
+    put(ui, rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, one_line(ui, words, font(USUAL), pal().ink, wide - 24.0));
     if r.has_focus() {
-        ui.painter().rect_stroke(rect, 6, Stroke::new(3.0, SKY), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 6, Stroke::new(3.0, pal().sky), StrokeKind::Inside);
     }
     hand(r).clicked()
 }
@@ -1164,11 +1164,11 @@ pub fn menu_item(ui: &mut Ui, words: &str) -> bool {
 /// Someone's name with small words under it. Gives the height it took.
 fn person(ui: &Ui, at: Rect, name: &str, small: &str) {
     if small.is_empty() {
-        put(ui, at.left_center(), Align2::LEFT_CENTER, one_line(ui, name, font(USUAL), INK, at.width()));
+        put(ui, at.left_center(), Align2::LEFT_CENTER, one_line(ui, name, font(USUAL), pal().ink, at.width()));
         return;
     }
-    put(ui, at.left_center() + vec2(0.0, 1.0), Align2::LEFT_BOTTOM, one_line(ui, name, font(USUAL), INK, at.width()));
-    put(ui, at.left_center() + vec2(0.0, 2.0), Align2::LEFT_TOP, one_line(ui, small, font(FINE), SOFT, at.width()));
+    put(ui, at.left_center() + vec2(0.0, 1.0), Align2::LEFT_BOTTOM, one_line(ui, name, font(USUAL), pal().ink, at.width()));
+    put(ui, at.left_center() + vec2(0.0, 2.0), Align2::LEFT_TOP, one_line(ui, small, font(FINE), pal().soft, at.width()));
 }
 
 /// Someone to choose out of a list. `now`: Enter takes this one.
@@ -1176,9 +1176,9 @@ pub fn person_item(ui: &mut Ui, name: &str, small: &str, now: bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
     tell(&r, Role::Button, true, &format!("{name}, {small}"));
     if now || r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, ROUND_SMALL, PALE);
+        ui.painter().rect_filled(rect, ROUND_SMALL, pal().pale);
     }
-    ring(ui, &r, ROUND_SMALL, SKY);
+    ring(ui, &r, ROUND_SMALL, pal().sky);
     person(ui, rect.shrink2(vec2(9.0, 0.0)), name, small);
     hand(r).clicked()
 }
@@ -1186,7 +1186,7 @@ pub fn person_item(ui: &mut Ui, name: &str, small: &str, now: bool) -> bool {
 /// Someone who was chosen, with a cross to take them away again. `away`: what that does, in words.
 pub fn person_line(ui: &mut Ui, name: &str, small: &str, away: &str) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if small.is_empty() { 40.0 } else { 46.0 }), Sense::hover());
-    ui.painter().rect_filled(rect, ROUND_SMALL, PALE);
+    ui.painter().rect_filled(rect, ROUND_SMALL, pal().pale);
     person(ui, Rect::from_min_max(rect.min + vec2(13.0, 0.0), rect.max - vec2(46.0, 0.0)), name, small);
     let place = Rect::from_min_max(pos2(rect.right() - 44.0, rect.top()), rect.max);
     let gone = ui.scope_builder(UiBuilder::new().max_rect(place).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)), |ui| cross(ui, away).clicked()).inner;
@@ -1208,7 +1208,7 @@ pub struct Question<'a> {
 /// A box over the page, at most so wide. True: Escape was pressed, or beside it.
 pub fn over(ctx: &egui::Context, id: &str, wide: f32, body: impl FnOnce(&mut Ui)) -> bool {
     let wide = (ctx.content_rect().width() - 32.0).min(wide);
-    let r = egui::Modal::new(Id::unique(("over", id))).frame(floating().corner_radius(ROUND)).backdrop_color(INK.gamma_multiply(0.45)).show(ctx, |ui| {
+    let r = egui::Modal::new(Id::unique(("over", id))).frame(floating().corner_radius(ROUND)).backdrop_color(pal().ink.gamma_multiply(0.45)).show(ctx, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.set_width(wide);
         pad(ui, 24.0, 22.0, body);
@@ -1221,11 +1221,11 @@ pub fn ask_first(ctx: &egui::Context, id: &str, q: &Question) -> Option<bool> {
     let id = Id::unique(("question", id));
     let wide = (ctx.content_rect().width() - 32.0).min(460.0);
     let mut answer = None;
-    let r = egui::Modal::new(id).frame(floating().corner_radius(ROUND)).backdrop_color(INK.gamma_multiply(0.45)).show(ctx, |ui| {
+    let r = egui::Modal::new(id).frame(floating().corner_radius(ROUND)).backdrop_color(pal().ink.gamma_multiply(0.45)).show(ctx, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.set_width(wide);
         pad(ui, 24.0, 22.0, |ui| {
-            text(ui, q.title, house(25.0), DEEP);
+            text(ui, q.title, house(25.0), pal().deep);
             ui.add_space(8.0);
             usual(ui, q.words);
             ui.add_space(20.0);
@@ -1269,7 +1269,7 @@ pub struct Ask<'a> {
 pub fn ask_password(ui: &mut Ui, id: &str, value: &mut String, ask: Ask) -> bool {
     sheet(ui, |ui| {
         pad(ui, 24.0, 22.0, |ui| {
-            text(ui, ask.title, house(25.0), DEEP);
+            text(ui, ask.title, house(25.0), pal().deep);
             if !ask.words.is_empty() {
                 ui.add_space(4.0);
                 fine(ui, ask.words);
@@ -1288,7 +1288,7 @@ pub fn ask_password(ui: &mut Ui, id: &str, value: &mut String, ask: Ask) -> bool
             }
             if let Some(w) = ask.wrong {
                 ui.add_space(8.0);
-                text(ui, w, font(FINE), BAD);
+                text(ui, w, font(FINE), pal().bad);
             }
             // (Looked at again: the letters and Enter can come in the same frame.)
             !ask.busy && !value.is_empty() && (pressed || entered(ui, &r))
@@ -1304,7 +1304,7 @@ pub fn toast(ctx: &egui::Context, words: &str, strength: f32) {
     let galley = p.layout(words.into(), font(USUAL), WHITE.gamma_multiply(strength), (page.width() * 0.9 - 36.0).min(560.0));
     let size = galley.size() + vec2(36.0, 24.0);
     let rect = Rect::from_min_size(pos2(page.center().x - size.x / 2.0, page.max.y - 18.0 - size.y), size);
-    p.rect_filled(rect, ROUND_SMALL, INK.gamma_multiply(strength));
+    p.rect_filled(rect, ROUND_SMALL, pal().panel.gamma_multiply(strength));
     p.galley(rect.min + vec2(18.0, 12.0), galley, WHITE);
 }
 
@@ -1336,16 +1336,16 @@ fn paint_tile(ui: &Ui, rect: Rect, tile: Tile) {
             p.add(egui::epaint::RectShape::filled(rect, ROUND_SMALL, WHITE).with_texture(t.id(), uv));
         }
         Tile::Folder => {
-            p.rect_filled(rect, ROUND_SMALL, PALE);
+            p.rect_filled(rect, ROUND_SMALL, pal().pale);
             let at = rect.center() - vec2(12.0, 10.0);
-            p.rect_filled(Rect::from_min_size(at + vec2(0.0, 1.0), vec2(10.0, 8.0)), 2, SKY);
-            p.add(Shape::convex_polygon(vec![at + vec2(8.0, 1.0), at + vec2(9.2, 1.2), at + vec2(12.2, 4.2), at + vec2(8.0, 4.2)], SKY, Stroke::NONE));
-            p.rect_filled(Rect::from_min_size(at + vec2(0.0, 4.0), vec2(24.0, 15.0)), 2, SKY);
+            p.rect_filled(Rect::from_min_size(at + vec2(0.0, 1.0), vec2(10.0, 8.0)), 2, pal().sky);
+            p.add(Shape::convex_polygon(vec![at + vec2(8.0, 1.0), at + vec2(9.2, 1.2), at + vec2(12.2, 4.2), at + vec2(8.0, 4.2)], pal().sky, Stroke::NONE));
+            p.rect_filled(Rect::from_min_size(at + vec2(0.0, 4.0), vec2(24.0, 15.0)), 2, pal().sky);
         }
         Tile::File(name) => {
             let e = ending(name);
             let sheet = ["XLS", "XLSX", "ODS", "CSV"].contains(&e.as_str());
-            let (fill, color) = if sheet { (GOOD_TILE, GOOD_DEEP) } else { (PALE, DEEP) };
+            let (fill, color) = if sheet { (pal().good_tile, pal().good_deep) } else { (pal().pale, pal().deep) };
             p.rect_filled(rect, ROUND_SMALL, fill);
             if e.is_empty() {
                 p.text(rect.center(), Align2::CENTER_CENTER, icon::FILE, outline(20.0), color);
@@ -1379,11 +1379,11 @@ impl FileRow<'_> {
                 paint_tile(ui, Rect::from_min_size(rect.min, vec2(46.0, 46.0)), self.tile);
                 let left = rect.min.x + 46.0 + gap;
                 let color = match self.tone {
-                    Tone::Good => GOOD,
-                    Tone::Bad => BAD,
-                    _ => SOFT,
+                    Tone::Good => pal().good,
+                    Tone::Bad => pal().bad,
+                    _ => pal().soft,
                 };
-                let words = one_line(ui, self.name, bold(USUAL), INK, rect.max.x - left);
+                let words = one_line(ui, self.name, bold(USUAL), pal().ink, rect.max.x - left);
                 let cut = words.elided;
                 let r = put_said(ui, pos2(left, rect.min.y + 12.5), Align2::LEFT_CENTER, words);
                 put_said(ui, pos2(left, rect.min.y + 34.0), Align2::LEFT_CENTER, one_line(ui, self.small, font(FINE), color, rect.max.x - left));
@@ -1425,7 +1425,7 @@ pub fn donut(ui: &mut Ui, wide: f32, whole: f64, parts: &[(String, f64, Color32)
         let steps = ((to - from) * 40.0).ceil().max(2.0) as usize;
         (0..=steps).map(|n| from + (to - from) * n as f32 / steps as f32).map(|a| c + radius * vec2(a.cos(), a.sin())).collect()
     };
-    ui.painter().add(Shape::closed_line(arc(0.0, TAU).split_off(1), Stroke::new(thick, TRACK)));
+    ui.painter().add(Shape::closed_line(arc(0.0, TAU).split_off(1), Stroke::new(thick, pal().track)));
     let gap = 2.0 / radius;
     let mut from = -FRAC_PI_2;
     let mut over = None;
@@ -1444,7 +1444,7 @@ pub fn donut(ui: &mut Ui, wide: f32, whole: f64, parts: &[(String, f64, Color32)
         from = to;
     }
     let p = ui.painter();
-    let (big, small) = (p.layout_no_wrap(big.into(), house((wide * 0.2).round()), DEEP), p.layout_no_wrap(small.into(), font(13.0), SOFT));
+    let (big, small) = (p.layout_no_wrap(big.into(), house((wide * 0.2).round()), pal().deep), p.layout_no_wrap(small.into(), font(13.0), pal().soft));
     put_said(ui, c - vec2(0.0, 7.0), Align2::CENTER_CENTER, big);
     put_said(ui, c + vec2(0.0, wide * 0.12), Align2::CENTER_CENTER, small);
     if let Some(what) = over {
@@ -1455,7 +1455,7 @@ pub fn donut(ui: &mut Ui, wide: f32, whole: f64, parts: &[(String, f64, Color32)
 /// An arrow up in a round: where files go.
 pub fn upload_mark(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(68.0, 68.0), Sense::hover());
-    paint_upload(ui.painter(), rect.center(), WHITE, SKY);
+    paint_upload(ui.painter(), rect.center(), pal().card, pal().sky);
 }
 
 fn paint_upload(p: &egui::Painter, c: Pos2, round: Color32, arrow: Color32) {
@@ -1478,8 +1478,8 @@ pub fn legend(ui: &mut Ui, color: Color32, words: &str, value: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(wide, 24.0), Sense::hover());
     let y = rect.center().y;
     ui.painter().rect_filled(Rect::from_center_size(pos2(rect.min.x + 5.0, y), vec2(10.0, 10.0)), 3, color);
-    let value = ui.painter().layout_no_wrap(value.into(), bold(FINE), INK);
-    let left = one_line(ui, words, font(FINE), SOFT, wide - 28.0 - value.size().x);
+    let value = ui.painter().layout_no_wrap(value.into(), bold(FINE), pal().ink);
+    let left = one_line(ui, words, font(FINE), pal().soft, wide - 28.0 - value.size().x);
     put_said(ui, pos2(rect.min.x + 18.0, y), Align2::LEFT_CENTER, left);
     put_said(ui, pos2(rect.max.x, y), Align2::RIGHT_CENTER, value);
 }
@@ -1494,13 +1494,13 @@ pub fn tabs<T: Clone + PartialEq>(ui: &mut Ui, now: &mut T, all: &[(T, String)])
             let (rect, r) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 40.0), Sense::click());
             r.widget_info(|| WidgetInfo::selected(Role::Tab, true, chosen, words));
             let (fill, edge, color) = match (chosen, r.hovered()) {
-                (true, _) => (DEEP, DEEP, WHITE),
-                (_, true) => (PALE, SKY, DEEP),
-                _ => (WHITE, LINE, INK),
+                (true, _) => (pal().panel, pal().panel, WHITE),
+                (_, true) => (pal().pale, pal().sky, pal().deep),
+                _ => (pal().card, pal().line, pal().ink),
             };
             ui.painter().rect(rect, 20, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
             ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
-            ring(ui, &r, 20, SKY);
+            ring(ui, &r, 20, pal().sky);
             if hand(r).clicked() && !chosen {
                 *now = value.clone();
                 changed = true;
@@ -1529,11 +1529,11 @@ pub fn slider(ui: &mut Ui, words: &str, now: &mut usize, steps: usize) -> bool {
     let y = rect.center().y;
     let x = left + wide * (*now).min(last) as f32 / last as f32;
     let track = Rect::from_min_max(pos2(left, y - 3.0), pos2(left + wide, y + 3.0));
-    ui.painter().rect_filled(track, 3, TRACK);
-    ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(x, track.max.y)), 3, SKY);
-    ui.painter().circle(pos2(x, y), 10.0, WHITE, Stroke::new(if r.hovered() || r.dragged() { 4.0 } else { 3.0 }, SKY));
+    ui.painter().rect_filled(track, 3, pal().track);
+    ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(x, track.max.y)), 3, pal().sky);
+    ui.painter().circle(pos2(x, y), 10.0, pal().card, Stroke::new(if r.hovered() || r.dragged() { 4.0 } else { 3.0 }, pal().sky));
     if r.has_focus() {
-        ui.painter().circle_stroke(pos2(x, y), 13.0, Stroke::new(3.0, SKY));
+        ui.painter().circle_stroke(pos2(x, y), 13.0, Stroke::new(3.0, pal().sky));
     }
     hand(r);
     *now != before
@@ -1547,14 +1547,14 @@ pub fn progress(ui: &mut Ui, part: f32, high: f32, tone: Tone) {
     r.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, format!("{}%", (part * 100.0) as u32)));
     let part = ui.ctx().animate_value_with_time(id, part.clamp(0.0, 1.0), 0.4);
     let (p, half) = (ui.painter(), high / 2.0);
-    p.rect_filled(rect, half, TRACK);
+    p.rect_filled(rect, half, pal().track);
     if part <= 0.0 {
         return;
     }
     let (from, to) = match tone {
-        Tone::Good => (GOOD, GOOD),
-        Tone::Warn | Tone::Bad => (GREY, GREY),
-        Tone::Plain => (DEEP, NAME_TO),
+        Tone::Good => (pal().good, pal().good),
+        Tone::Warn | Tone::Bad => (pal().grey, pal().grey),
+        Tone::Plain => (pal().deep, pal().name_to),
     };
     let (left, right) = (rect.min.x + half, rect.min.x + (rect.width() * part).max(high) - half);
     // (The ends are drawn as circles, because those have smooth edges and a mesh hasn't.)
@@ -1573,10 +1573,10 @@ pub fn progress(ui: &mut Ui, part: f32, high: f32, tone: Tone) {
 /// `low`: nearly gone, or nearly full: accented.
 pub fn bar(ui: &mut Ui, part: f32, low: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
-    ui.painter().rect_filled(rect, 3, TRACK);
+    ui.painter().rect_filled(rect, 3, pal().track);
     let done = Rect::from_min_size(rect.min, vec2(rect.width() * part.clamp(0.0, 1.0), 5.0));
     if done.width() >= 1.0 {
-        ui.painter().rect_filled(done, 3, if low { accent() } else { SKY });
+        ui.painter().rect_filled(done, 3, if low { pal().accent } else { pal().sky });
     }
 }
 

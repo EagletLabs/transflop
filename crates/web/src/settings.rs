@@ -128,7 +128,7 @@ impl Settings {
         }
         if s.short {
             ui.add_space(6.0);
-            text(ui, v.words.with("zipPasswordShort", &[&least]), font(FINE), BAD);
+            text(ui, v.words.with("zipPasswordShort", &[&least]), font(FINE), pal().bad);
         }
         if set || !s.password.is_empty() {
             ui.add_space(8.0);

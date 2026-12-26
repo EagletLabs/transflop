@@ -19,7 +19,7 @@ fn the_default_install_has_no_external_links_or_assets() {
 }
 
 #[test]
-fn only_declared_assets_are_served_and_restart_changes_the_page() {
+fn only_declared_assets_are_served_and_updates_change_the_live_page() {
     let dir = Scratch::new();
     let path = dir.0.join("branding.json");
     let settings = [("BRANDING_DIR", dir.0.to_str().unwrap())];
@@ -47,8 +47,7 @@ fn only_declared_assets_are_served_and_restart_changes_the_page() {
     let headers = [("If-None-Match", first.header("ETag")[0])];
     assert_eq!(s.ask("GET", "/", &headers, b"").status, 304);
     fs::write(&path, r#"{"name":"Next"}"#).unwrap();
-    let restarted = serve_on(s.data.clone(), &settings);
-    let next = restarted.ask("GET", "/", &headers, b"");
+    let next = s.ask("GET", "/", &headers, b"");
     assert_eq!(next.status, 200);
     assert!(String::from_utf8_lossy(&next.body).contains("<title>Next</title>"));
 }
@@ -62,6 +61,8 @@ fn invalid_packages_stop_startup() {
         r#"{"title":"unknown"}"#,
         r#"{"name":"bad\nname"}"#,
         r#"{"accent":"red"}"#,
+        r#"{"colors":{"panel":"invalid"}}"#,
+        r##"{"colors":{"unknown":"#123456"}}"##,
         r#"{"font":"../file.ttf"}"#,
         r#"{"logo":"bad.png"}"#,
         r#"{"logo":"/tmp/test.png"}"#,
@@ -79,4 +80,19 @@ fn invalid_packages_stop_startup() {
     std::os::unix::fs::symlink(&file, dir.0.join("outside.png")).unwrap();
     fs::write(dir.0.join("branding.json"), r#"{"logo":"outside.png"}"#).unwrap();
     assert!(load().is_err());
+}
+
+#[test]
+fn empty_mount_can_be_installed_updated_and_removed() {
+    let dir = Scratch::new();
+    let path = dir.0.join("branding.json");
+    let server = serve(&[("BRANDING_DIR", dir.0.to_str().unwrap())]);
+    let read = || -> Bundle { server.get("/branding.json").json() };
+    assert!(!read().custom);
+    fs::write(&path, r#"{"name":"Cloudpost"}"#).unwrap();
+    assert!(read().custom);
+    fs::write(&path, r#"{"name":"Incomplete","logo":"missing.png"}"#).unwrap();
+    assert_eq!(read().brand.name, "Cloudpost");
+    fs::remove_file(path).unwrap();
+    assert!(!read().custom);
 }
