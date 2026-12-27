@@ -248,7 +248,7 @@ fn someone_is_chosen_and_only_they_can_open_it() {
     assert_eq!((s.open("", &id, "").why(), s.open(&sam, &id, "").status), (Why::SignIn, 200));
     // Another name and address later: still her, and no one who gets those.
     f.inside.people.lock().unwrap()[0] = vec![("objectClass", "person"), ("objectGUID", "0001fe2a5c28"), ("displayName", "Noor de Wit"), ("mail", "wit@example.com"), ("userPrincipalName", "wit@corp")];
-    assert_eq!(s.app.directory.as_ref().unwrap().place("wit@corp".into()), at("0001fe2a5c28"));
+    assert_eq!(s.app.directory.as_ref().unwrap().place("wit@corp".into()), (at("0001fe2a5c28"), None));
     // More than are shown; and nobody goes on without end.
     let many = |n| vec![("objectClass", "person"), ("objectGUID", Box::leak(format!("{:04x}", n + 256).into_boxed_str()) as &str), ("displayName", "Jan Jansen")];
     f.inside.people.lock().unwrap().extend((0..11).map(many));
@@ -296,37 +296,98 @@ fn what_was_there_before_the_directory_stays() {
 fn an_unchecked_address_finds_nobody_in_it() {
     let (p, f) = (provider(), directory(Tls::None, "localhost"));
     let mut vars = f.vars();
+    vars.push(("LDAP_USE_DISPLAY_NAME", "true".into()));
     vars.iter_mut().filter(|(name, _)| name.contains("JOIN_CLAIM")).for_each(|(_, v)| *v = "email".into());
     let s = p.server_with(&borrowed(&vars));
     let (id, _) = sent(&s, &s.sign_in(person("sam")), vec!["bakkern".into()]).unwrap();
     for (checked, status) in [(serde_json::json!(true), 200), (serde_json::json!(false), 403), (serde_json::json!(null), 403)] {
         let who = come(&p, &s, serde_json::json!({ "sub": checked.to_string(), "name": "x", "email": "noor@corp", "email_verified": checked }), "");
         assert_eq!(s.open(&who, &id, "").status, status, "{checked}");
+        assert_eq!(s.get_as(&who, "/api/me").json::<Me>().name, if status == 200 { "Noor Bakker" } else { "x" });
     }
 }
 
 #[test]
 fn who_signs_in_is_found_in_it() {
     let (p, f) = (provider(), directory(Tls::None, "localhost"));
-    let s = p.server_with(&borrowed(&f.vars()));
+    let mut vars = f.vars();
+    vars.push(("LDAP_USE_DISPLAY_NAME", "true".into()));
+    let s = p.server_with(&borrowed(&vars));
     let sam = s.sign_in(person("sam"));
     let (id, _) = sent(&s, &sam, vec!["bakkern".into()]).unwrap();
     let claims = |sub: &str, name: &str| serde_json::json!({ "sub": sub, "name": name });
     let noor = come(&p, &s, claims("1", "NOOR@corp"), "");
+    let name = |cookie: &str| s.get_as(cookie, "/api/me").json::<Me>().name;
+    assert_eq!(name(&noor), "Noor Bakker");
     let other = come(&p, &s, claims("2", "noor2@corp"), "");
+    assert_eq!(name(&other), "Noor Bakker");
+    assert_eq!(name(&come(&p, &s, claims("4", "missing@corp"), "")), "missing@corp");
     let nobody = come(&p, &s, claims("3", "Noor Bakker"), "");
     assert_eq!([&noor, &other, &nobody].map(|c| s.open(c, &id, "").status), [200, 403, 403]);
     // It can't be asked: they come in, and may open it as soon as it can.
     f.away(true);
     let late = come(&p, &s, claims("1", "noor@corp"), "");
-    assert_eq!((s.get_as(&late, "/api/me").status, s.open(&late, &id, "").why()), (200, Why::NoDirectory));
+    assert_eq!(name(&late), "noor@corp");
+    assert_eq!(s.open(&late, &id, "").why(), Why::NoDirectory);
     f.away(false);
     settle(|| s.open(&late, &id, "").status == 200);
     let asked = f.inside.searches.load(Ordering::SeqCst);
     assert_eq!((s.open(&late, &id, "").status, f.inside.searches.load(Ordering::SeqCst)), (200, asked), "once is enough");
     // Two with the same: neither.
     f.inside.people.lock().unwrap()[1][4].1 = "noor@corp";
-    assert_eq!(s.open(&come(&p, &s, claims("1", "noor@corp"), ""), &id, "").status, 403);
+    let ambiguous = come(&p, &s, claims("1", "noor@corp"), "");
+    assert_eq!(name(&ambiguous), "noor@corp");
+    assert_eq!(s.open(&ambiguous, &id, "").status, 403);
+}
+
+#[test]
+fn directory_names_are_opt_in_even_with_a_unique_match() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    for setting in [None, Some("false")] {
+        let mut vars = f.vars();
+        if let Some(value) = setting {
+            vars.push(("LDAP_USE_DISPLAY_NAME", value.into()));
+        }
+        let s = p.server_with(&borrowed(&vars));
+        let (id, _) = sent(&s, &s.sign_in(person("sam")), vec!["bakkern".into()]).unwrap();
+        let cookie = come(&p, &s, serde_json::json!({"sub":"1", "name":"noor@corp"}), "");
+        assert_eq!(s.get_as(&cookie, "/api/me").json::<Me>().name, "noor@corp");
+        assert_eq!(s.open(&cookie, &id, "").status, 200);
+    }
+}
+
+#[test]
+fn the_configured_display_name_is_refreshed_at_sign_in() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = f.vars();
+    vars.push(("LDAP_USE_DISPLAY_NAME", "true".into()));
+    for (key, value) in &mut vars {
+        match *key {
+            "LDAP_JOIN_CLAIM" => *value = "email".into(),
+            "LDAP_JOIN_ATTRIBUTE" => *value = "mail".into(),
+            "LDAP_NAME_ATTRIBUTE" => *value = "customName".into(),
+            _ => {}
+        }
+    }
+    let s = p.server_with(&borrowed(&vars));
+    let login = || {
+        let claims = serde_json::json!({"sub":"1", "name":"noor", "email":"noor@example.com", "email_verified":true});
+        let cookie = come(&p, &s, claims, "");
+        s.get_as(&cookie, "/api/me").json::<Me>()
+    };
+    // A missing name must not replace the provider's name with a search-result fallback.
+    assert_eq!(login().name, "noor");
+    f.inside.people.lock().unwrap()[0].push(("customName", "   "));
+    assert_eq!(login().name, "noor");
+    let before = f.inside.searches.load(Ordering::SeqCst);
+    f.inside.people.lock().unwrap()[0].last_mut().unwrap().1 = "  Noor de Wit  ";
+    let me = login();
+    assert_eq!(me.name, "Noor de Wit");
+    assert_eq!(f.inside.searches.load(Ordering::SeqCst), before + 1);
+    let profiles = s.app.people.all();
+    assert_eq!(profiles.len(), 1);
+    let profile = &profiles[0].1;
+    assert_eq!((&*profile.name, &*profile.login, &*profile.email), ("Noor de Wit", "noor", "noor@example.com"));
 }
 
 #[test]
@@ -379,6 +440,7 @@ fn settings_that_cannot_be() {
         ("LDAP_ID_ATTRIBUTE", "a)(b"),
         ("LDAP_CA_CERT", "/there/is/no/such"),
         ("LDAP_STARTTLS", "maybe"),
+        ("LDAP_USE_DISPLAY_NAME", "maybe"),
     ] {
         let said = of(&[(k, v)]).unwrap_err();
         assert!(said.contains("TRANSFER_LDAP"), "{said}");

@@ -231,7 +231,8 @@ fn let_in(req: &Request, app: &App, id: &str, password: &str, kinds: &[What]) ->
     if let (Some(d), Some(p), Who::Named(_)) = (&app.directory, &mut who, &note.who) {
         // (The directory couldn't be asked when they signed in. Perhaps it can now.)
         if let Place::Unasked(value) = &p.place {
-            p.place = d.place(value.clone());
+            // The session keeps the display name chosen at sign-in.
+            (p.place, _) = d.place(value.clone());
             app.sessions.placed(req, &p.place);
             if matches!(p.place, Place::Unasked(_)) && note.may_open(Some(p), true) == Err(Why::NotForYou) {
                 return Err(Why::NoDirectory);

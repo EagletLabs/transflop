@@ -54,6 +54,7 @@ pub struct Ldap {
     pub filter: String,
     pub id_attribute: String,
     pub name_attribute: String,
+    pub use_display_name: bool,
     /// Someone who signs in is who has the value of this claim in this attribute.
     pub join_claim: String,
     pub join_attribute: String,
@@ -304,6 +305,7 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
                 filter: or("LDAP_FILTER", "(objectClass=person)"),
                 id_attribute: or("LDAP_ID_ATTRIBUTE", "entryUUID"),
                 name_attribute: or("LDAP_NAME_ATTRIBUTE", "cn"),
+                use_display_name: yes("LDAP_USE_DISPLAY_NAME")?,
                 join_claim: or("LDAP_JOIN_CLAIM", "preferred_username"),
                 join_attribute: or("LDAP_JOIN_ATTRIBUTE", "uid"),
             })

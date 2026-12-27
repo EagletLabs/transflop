@@ -193,7 +193,13 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
     let mut who = person(&claims, oidc, app.settings.admin_group.as_deref()).ok_or((502, "the token doesn't say who it is about"))?;
     // (Whoever isn't in it, or when it can't be asked, comes in as well: only what is for people chosen in it stays shut.)
     if let Some(d) = &app.directory {
-        who.place = said(&claims, d.claim()).filter(|_| d.claim() != "email" || vouched(&claims, oidc)).map_or(Place::None, |value| d.place(value));
+        who.directory_names = d.use_display_name();
+        let claim = said(&claims, d.claim()).filter(|_| d.claim() != "email" || vouched(&claims, oidc));
+        let (place, display) = claim.map_or((Place::None, None), |value| d.place(value));
+        who.place = place;
+        if let Some(name) = display {
+            who.name = name;
+        }
     }
     app.people.came(&who).map_err(|_| (500, "a profile can't be kept"))?;
     Ok((who, ends))
@@ -398,6 +404,7 @@ fn person(claims: &Value, oidc: &Oidc, admin_group: Option<&str>) -> Option<Pers
         email,
         login,
         admin,
+        directory_names: false,
         place: Place::None,
     })
 }

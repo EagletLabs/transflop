@@ -113,9 +113,15 @@ impl Drop for Asking<'_> {
     }
 }
 
+/// Search results can show a fallback address or login. Only an actual name overrides the provider's.
+struct Entry {
+    colleague: Colleague,
+    has_name: bool,
+}
+
 impl Asking<'_> {
     /// Those this finds among who can be chosen, `most` at most; and whether there are more.
-    fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Colleague>, bool), &'static str> {
+    fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Entry>, bool), &'static str> {
         let to = &self.of.to;
         let filter = format!("(&{}{filter})", to.filter);
         let options = SearchOptions::new().sizelimit(most as i32 + 1).timelimit(PATIENCE.as_secs() as i32);
@@ -131,19 +137,19 @@ impl Asking<'_> {
         }
         let more = result.rc == 4 || entries.len() > most;
         // (The library panics on an answer that is no answer.)
-        let mut people: Vec<Colleague> = entries.into_iter().filter_map(|raw| catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(raw))).ok()).filter_map(|e| self.of.colleague(&e)).collect();
+        let mut people: Vec<Entry> = entries.into_iter().filter_map(|raw| catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(raw))).ok()).filter_map(|e| self.of.colleague(&e)).collect();
         people.truncate(most);
         Ok((people, more))
     }
 
     /// The only one with this value in one of these attributes.
-    fn only(&mut self, attributes: &[&str], value: &str) -> Result<Option<Colleague>, &'static str> {
+    fn only(&mut self, attributes: &[&str], value: &str) -> Result<Option<Entry>, &'static str> {
         let value = escaped(value);
         let any: String = attributes.iter().map(|a| format!("({a}={value})")).collect();
         self.one(&format!("(|{any})"))
     }
 
-    fn one(&mut self, filter: &str) -> Result<Option<Colleague>, &'static str> {
+    fn one(&mut self, filter: &str) -> Result<Option<Entry>, &'static str> {
         let (mut people, more) = self.find(filter, 1)?;
         Ok(people.pop().filter(|_| !more))
     }
@@ -156,7 +162,7 @@ impl Asking<'_> {
         }
         let bytes: String = hex.as_bytes().chunks(2).map(|two| format!("\\{}{}", two[0] as char, two[1] as char)).collect();
         // (It has to come back as the same id: an attribute that ignores capitals would find another.)
-        Ok(self.one(&format!("({attribute}={bytes})"))?.filter(|c| c.id == id))
+        Ok(self.one(&format!("({attribute}={bytes})"))?.map(|e| e.colleague).filter(|c| c.id == id))
     }
 }
 
@@ -189,7 +195,11 @@ impl Directory {
         &self.to.join_claim
     }
 
-    fn colleague(&self, e: &SearchEntry) -> Option<Colleague> {
+    pub fn use_display_name(&self) -> bool {
+        self.to.use_display_name
+    }
+
+    fn colleague(&self, e: &SearchEntry) -> Option<Entry> {
         let of = |a: &str| e.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map(|(_, v)| v.as_slice()).unwrap_or_default();
         let bytes = e.bin_attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(&self.to.id_attribute)).map(|(_, v)| v.as_slice()).unwrap_or_default();
         // (Whether the library takes an id for text depends on the bytes that happen to be in it: always written alike.)
@@ -200,9 +210,12 @@ impl Directory {
         }
         let text = |a: &str| of(a).first().map(|v| shown(v)).unwrap_or_default();
         let mail = text(MAIL);
-        let name = [text(&self.to.name_attribute), mail.clone(), text(&self.to.join_attribute)].into_iter().find(|n| !n.is_empty())?;
+        let display = text(&self.to.name_attribute);
+        let has_name = !display.is_empty();
+        let name = [display, mail.clone(), text(&self.to.join_attribute)].into_iter().find(|n| !n.is_empty())?;
         let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-        Some(Colleague { id: format!("{}:{hex}", self.to.id_attribute.to_lowercase()), name, mail, department: text(DEPARTMENT) })
+        let colleague = Colleague { id: format!("{}:{hex}", self.to.id_attribute.to_lowercase()), name, mail, department: text(DEPARTMENT) };
+        Some(Entry { colleague, has_name })
     }
 
     fn connect(&self) -> Result<Asking<'_>, &'static str> {
@@ -264,7 +277,7 @@ impl Directory {
         let found = self.ask(|a| {
             let some = a.find(&format!("({}=*)", self.to.name_attribute), 1)?.0.pop();
             Ok(match some {
-                Some(c) => Some(a.by_id(&c.id)?.is_some()),
+                Some(e) => Some(a.by_id(&e.colleague.id)?.is_some()),
                 None => None,
             })
         });
@@ -297,20 +310,21 @@ impl Directory {
         let whole = escaped(text);
         let others: String = [MAIL, &self.to.join_attribute].iter().chain(&LOGINS).map(|a| format!("({a}={whole}*)")).collect();
         let name = if name.is_empty() { name } else { format!("(&{name})") };
-        let (mut people, more) = self.ask(|a| a.find(&format!("(|{name}{others})"), MOST_SHOWN))?;
+        let (entries, more) = self.ask(|a| a.find(&format!("(|{name}{others})"), MOST_SHOWN))?;
+        let mut people: Vec<_> = entries.into_iter().map(|e| e.colleague).collect();
         people.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mail.to_lowercase()));
         Ok(Colleagues { people, more })
     }
 
-    /// Who someone is who signed in, by the value of their claim.
-    pub fn place(&self, value: String) -> Place {
+    /// The stable directory identity and optional display name from the same lookup.
+    pub fn place(&self, value: String) -> (Place, Option<String>) {
         match self.ask(|a| a.only(&[&self.to.join_attribute], &value)) {
-            Ok(Some(c)) => Place::Known(c.id),
+            Ok(Some(e)) => (Place::Known(e.colleague.id), (self.use_display_name() && e.has_name).then_some(e.colleague.name)),
             Ok(None) => {
                 info!("someone signed in who isn't in the directory, or is there more than once");
-                Place::None
+                (Place::None, None)
             }
-            Err(_) => Place::Unasked(value),
+            Err(_) => (Place::Unasked(value), None),
         }
     }
 }
@@ -343,7 +357,7 @@ pub fn settled(directory: Option<&Directory>, names: Vec<Whom>, before: &[Whom])
             .map(|w| match (had(w), w) {
                 (Some(w), _) => Ok(Some(w)),
                 (None, Whom::Known(c)) => Ok(a.by_id(&c.id)?.map(Whom::Known)),
-                (None, Whom::Typed(t)) => Ok(a.only(&[&d.to.name_attribute, MAIL, &d.to.join_attribute, LOGINS[0], LOGINS[1]], t)?.map(Whom::Known)),
+                (None, Whom::Typed(t)) => Ok(a.only(&[&d.to.name_attribute, MAIL, &d.to.join_attribute, LOGINS[0], LOGINS[1]], t)?.map(|e| Whom::Known(e.colleague))),
             })
             .collect::<Result<Vec<_>, &'static str>>()
     })?;

@@ -15,6 +15,8 @@ pub struct Person {
     /// A digest of the provider and what it calls them: the same at every sign-in.
     pub id: String,
     pub name: String,
+    /// When LDAP display names are enabled, a full name never grants access, even during an outage.
+    pub directory_names: bool,
     pub email: String,
     pub login: String,
     pub admin: bool,

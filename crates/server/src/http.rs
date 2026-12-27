@@ -48,7 +48,15 @@ impl App {
     pub fn new(settings: Settings) -> Result<App, String> {
         let branding = crate::branding::Packages::new(settings.branding_dir.as_deref()).map_err(|why| format!("TRANSFER_BRANDING_DIR: {why}"))?;
         std::fs::create_dir_all(&settings.data).map_err(|e| format!("{} can't be made: {e}", settings.data.display()))?;
-        let dev = settings.dev_user.clone().map(|(name, admin)| Person { id: digest(&format!("dev {name}")), email: format!("{name}@example.com"), login: name.clone(), name, admin, ..Default::default() });
+        let dev = settings.dev_user.clone().map(|(name, admin)| Person {
+            id: digest(&format!("dev {name}")),
+            email: format!("{name}@example.com"),
+            login: name.clone(),
+            name,
+            admin,
+            directory_names: settings.ldap.as_ref().is_some_and(|d| d.use_display_name),
+            ..Default::default()
+        });
         let keys = Arc::new(Keys::open(&settings.data, settings.key_file.as_deref(), settings.old_key_file.as_deref(), dev.is_some())?);
         let again = settings.old_key_file.is_some();
         let first = Limits { longest: settings.page.keeps.iter().copied().max().unwrap_or(0), per_person: settings.per_person, warn_at: 80, remove_old: true, double_after: Some(600) };

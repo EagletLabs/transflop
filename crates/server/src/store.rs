@@ -163,8 +163,21 @@ impl Note {
                 // their own login name, and could choose someone's address. For the same reason someone's own name only
                 // counts when it is typed in full, with a space: one word is always a login name.)
                 let same = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-                let (email, login, name) = (same(&p.email), same(&p.login), same(&p.name));
-                let typed = |n: &str| Some(same(n)).is_some_and(|n| !n.is_empty() && n == if n.contains('@') { &*email } else if n.contains(' ') { &*name } else { &*login });
+                let (email, login) = (same(&p.email), same(&p.login));
+                // A directory display name is never an identifier.
+                let name = (!p.directory_names).then(|| same(&p.name));
+                let typed = |n: &str| {
+                    let n = same(n);
+                    if n.is_empty() {
+                        false
+                    } else if n.contains('@') {
+                        n == email
+                    } else if n.contains(' ') {
+                        name.as_ref() == Some(&n)
+                    } else {
+                        n == login
+                    }
+                };
                 let is = |n: &Whom| match n {
                     Whom::Typed(n) => typed(n),
                     // (Only the directory's own id: whatever they are called, now or then.)
@@ -1677,6 +1690,11 @@ pub mod tests {
         for (named, name, may) in [("noor  BAKKER", "Noor Bakker", true), ("Noor Bakker", "Noor Bakkers", false), ("sam", "sam", false), ("sam@example.com", "sam@example.com", false), ("Noor", "Noor Bakker", true)] {
             n.who = Who::Named(vec![named.into()]);
             assert_eq!(n.may_open(Some(&called(name)), false).is_ok(), may, "{named} {name}");
+        }
+        n.who = Who::Named(vec!["Noor Bakker".into()]);
+        for place in [Place::Known("a:1".into()), Place::None, Place::Unasked("noor".into())] {
+            let signed_in = Person { directory_names: true, place, ..called("Noor Bakker") };
+            assert_eq!(n.may_open(Some(&signed_in), false), Err(Why::NotForYou));
         }
         // Chosen from the directory: only the id counts.
         let chosen = |id: &str| Who::Named(vec![Whom::Known(transflop_shared::api::Colleague { id: id.into(), name: "Noor Bakker".into(), mail: noor.email.clone(), ..Default::default() })]);

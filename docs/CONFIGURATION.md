@@ -89,7 +89,8 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_BASE` | | Where people are: `OU=People,DC=example,DC=com`. |
 | `TRANSFER_LDAP_FILTER` | `(objectClass=person)` | Who of them can be chosen. For Active Directory, without accounts that are switched off: `(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))`. |
 | `TRANSFER_LDAP_ID_ATTRIBUTE` | `entryUUID` | What never changes and is never used again. Active Directory: `objectGUID`. **Changing it later shuts out everyone who was chosen before.** |
-| `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | The name that is shown. Active Directory: `displayName`. |
+| `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | Display name in recipient searches. For Active Directory use `displayName`. |
+| `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 
 The names are those of Fileflop, with `TRANSFER_` in front, except that its filter has a `{name}` in it and this one hasn't.
@@ -97,12 +98,18 @@ The names are those of Fileflop, with `TRANSFER_` in front, except that its filt
 - At the start the server looks someone up, and logs whether that worked. It starts either way.
 - What is kept is the directory's id of someone. Another name or address changes nothing, and whoever gets their old one
   can't open it.
+- By default the sign-in provider supplies the display name. With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`,
+  Transflop uses `TRANSFER_LDAP_NAME_ATTRIBUTE` from the same directory lookup when exactly one entry
+  matches and has a nonempty name. Otherwise it keeps the provider's name until the next sign-in.
+  The login, email and account ID stay the same.
 - People are looked up when they sign in. Who isn't in the directory, or is found twice, comes in as well, but can't open
   what is for people chosen in it. Someone who is taken out of the directory keeps what they are signed in for: until the
   provider's sign-in ends, 12 hours at most.
 - When the directory is away people can sign in, and send to everyone with the link. Choosing someone waits until it is
   back, and so does opening what was sent by name for who signed in meanwhile.
-- What was sent to typed names before there was a directory stays as it was.
+- **When you enable directory display names**, a typed full name from before LDAP was enabled no longer
+  grants access. Select the recipient from the directory and save the transfer again. Existing typed email addresses
+  and logins continue to work. With the option off, typed full names still match the provider's name.
 - A version from before the directory can't read a transfer for people chosen in it, and leaves it alone.
 
 ## The server

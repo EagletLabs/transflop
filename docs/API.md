@@ -72,6 +72,7 @@ file out again. What is never finished goes a day after its last piece.
 - `keep`: one of the `keeps` of `/api/config`.
 - `limit`: how many times each file can be downloaded, or `null`. After the last time it is deleted.
 - `who`: `"anyone"`, or `{"named": ["sam@example.com", "noor"]}` (e-mail addresses, login names, or full names such as `"Noor Bakker"`: everyone with exactly that name).
+  If you enable LDAP display names, a full name on an older transfer cannot grant access by itself.
   With a directory one of them can also be `{"id", "name", "mail", "department"}` as `/api/people` gave it; only the
   `id` counts, and a name that is typed is taken when the directory has exactly one person like that. `"signed_in"` is only
   still there for what was sent that way before: it can't be chosen any more.
@@ -80,6 +81,10 @@ file out again. What is never finished goes a day after its last piece.
 **People**: `/api/people` `{"text"}`, 3 letters or more, for who is signed in: `{"people": […], "more"}`, six at most.
 Only there with a [directory](CONFIGURATION.md#the-directory) (`directory` in `/api/me`). `not_known`: nobody or more
 than one is called that; `no_directory`: it can't be asked now.
+
+The `name` in `GET /api/me` comes from the sign-in provider by default. With
+[`TRANSFER_LDAP_USE_DISPLAY_NAME=true`](CONFIGURATION.md#the-directory), it uses the configured LDAP name
+when a single matching entry has one. The field is for display and can change at the next sign-in.
 
 ## Texts, and asking for files
 
