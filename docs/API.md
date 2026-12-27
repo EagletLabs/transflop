@@ -84,7 +84,8 @@ than one is called that; `no_directory`: it can't be asked now.
 
 The `name` in `GET /api/me` comes from the sign-in provider by default. With
 [`TRANSFER_LDAP_USE_DISPLAY_NAME=true`](CONFIGURATION.md#the-directory), it uses the configured LDAP name
-when a single matching entry has one. The field is for display and can change at the next sign-in.
+when a single matching entry has one. Optional profile lookups can supply a name if the recipient lookup
+finds no unique identity. The field is for display and can change at the next sign-in.
 
 ## Texts, and asking for files
 

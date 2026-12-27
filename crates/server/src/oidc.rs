@@ -194,11 +194,16 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
     // (Whoever isn't in it, or when it can't be asked, comes in as well: only what is for people chosen in it stays shut.)
     if let Some(d) = &app.directory {
         who.directory_names = d.use_display_name();
-        let claim = said(&claims, d.claim()).filter(|_| d.claim() != "email" || vouched(&claims, oidc));
-        let (place, display) = claim.map_or((Place::None, None), |value| d.place(value));
-        who.place = place;
-        if let Some(name) = display {
-            who.name = name;
+        let claim = |key: &str| said(&claims, key).filter(|_| key != "email" || vouched(&claims, oidc));
+        if let Some(value) = claim(d.claim()) {
+            let (place, mut display) = d.place(value);
+            if matches!(place, Place::None) {
+                display = d.fallback_name(claim);
+            }
+            who.place = place;
+            if let Some(name) = display {
+                who.name = name;
+            }
         }
     }
     app.people.came(&who).map_err(|_| (500, "a profile can't be kept"))?;

@@ -1,6 +1,6 @@
 //! The directory (LDAP: Active Directory, OpenLDAP) of the people something can be sent to by name. A sender chooses
 //! someone in it, and what is kept is the directory's own id of them: that stays the same when they get another name or
-//! address, and nobody else ever has it. Who signs in is looked up in it once, by a claim of the sign-in provider.
+//! address, and nobody else ever has it. Recipient identity is determined by one claim of the sign-in provider.
 //! Nobody's password goes there: it is asked as an account that may read.
 //!
 //! What went wrong is logged in fixed words: never what was searched for, nor the directory's own words.
@@ -142,6 +142,34 @@ impl Asking<'_> {
         Ok((people, more))
     }
 
+    /// A profile lookup requests only a display name. It cannot return a recipient id.
+    fn profile_name(&mut self, attribute: &str, value: &str) -> Result<Option<String>, &'static str> {
+        let to = &self.of.to;
+        let filter = format!("({attribute}={})", escaped(value));
+        let options = SearchOptions::new().sizelimit(2).timelimit(PATIENCE.as_secs() as i32);
+        let found = self.conn.with_search_options(options).with_timeout(PATIENCE)
+            .search(&to.base, Scope::Subtree, &filter, vec![to.name_attribute.as_str()]);
+        let ldap3::SearchResult(mut entries, result) = found.map_err(|e| failure(&e))?;
+        if result.rc == 4 || entries.len() > 1 {
+            info!("display name lookup matched multiple entries or exceeded the directory limit");
+            return Ok(None);
+        }
+        if result.rc != 0 {
+            return Err("display name lookup failed");
+        }
+        let Some(raw) = entries.pop() else {
+            info!("display name lookup found no match");
+            return Ok(None);
+        };
+        let entry = catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(raw))).map_err(|_| "invalid profile entry")?;
+        let name = entry.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(&to.name_attribute))
+            .and_then(|(_, values)| values.first()).map(|value| shown(value)).filter(|name| !name.is_empty());
+        if name.is_none() {
+            info!("matched profile has no readable display name");
+        }
+        Ok(name)
+    }
+
     /// The only one with this value in one of these attributes.
     fn only(&mut self, attributes: &[&str], value: &str) -> Result<Option<Entry>, &'static str> {
         let value = escaped(value);
@@ -179,6 +207,9 @@ impl Directory {
             if !is_attribute(a) {
                 return Err(format!("TRANSFER_LDAP_{name}_ATTRIBUTE must be the name of an attribute"));
             }
+        }
+        if to.display_name_lookups.len() > 3 || to.display_name_lookups.iter().any(|(claim, attr)| claim.is_empty() || !is_attribute(attr)) {
+            return Err("TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS expects up to three claim=attribute pairs".into());
         }
         let tls = match &to.ca_file {
             Some(file) => {
@@ -316,12 +347,29 @@ impl Directory {
         Ok(Colleagues { people, more })
     }
 
+    /// Profile searches deliberately omit the recipient filter. Keep these out of access checks.
+    pub fn fallback_name(&self, claim: impl Fn(&str) -> Option<String>) -> Option<String> {
+        if !self.use_display_name() || self.to.display_name_lookups.is_empty() {
+            return None;
+        }
+        self.ask(|a| {
+            for (index, (key, attr)) in self.to.display_name_lookups.iter().enumerate() {
+                let Some(value) = claim(key) else { continue };
+                if let Some(name) = a.profile_name(attr, &value)? {
+                    info!("display name found by profile lookup {}", index + 1);
+                    return Ok(Some(name));
+                }
+            }
+            Ok(None)
+        }).ok().flatten()
+    }
+
     /// The stable directory identity and optional display name from the same lookup.
     pub fn place(&self, value: String) -> (Place, Option<String>) {
         match self.ask(|a| a.only(&[&self.to.join_attribute], &value)) {
             Ok(Some(e)) => (Place::Known(e.colleague.id), (self.use_display_name() && e.has_name).then_some(e.colleague.name)),
             Ok(None) => {
-                info!("someone signed in who isn't in the directory, or is there more than once");
+                info!("no unique usable recipient identity at sign-in");
                 (Place::None, None)
             }
             Err(_) => (Place::Unasked(value), None),

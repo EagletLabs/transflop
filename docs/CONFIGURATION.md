@@ -91,6 +91,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_ID_ATTRIBUTE` | `entryUUID` | What never changes and is never used again. Active Directory: `objectGUID`. **Changing it later shuts out everyone who was chosen before.** |
 | `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | Display name in recipient searches. For Active Directory use `displayName`. |
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
+| `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 
 The names are those of Fileflop, with `TRANSFER_` in front, except that its filter has a `{name}` in it and this one hasn't.
@@ -100,8 +101,15 @@ The names are those of Fileflop, with `TRANSFER_` in front, except that its filt
   can't open it.
 - By default the sign-in provider supplies the display name. With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`,
   Transflop uses `TRANSFER_LDAP_NAME_ATTRIBUTE` from the same directory lookup when exactly one entry
-  matches and has a nonempty name. Otherwise it keeps the provider's name until the next sign-in.
-  The login, email and account ID stay the same.
+  matches and has a nonempty name. The login, email and account ID stay the same.
+- If the sign-in claim is present and accepted but the recipient lookup finds no unique usable identity,
+  `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` can supply a name. Each lookup searches under `TRANSFER_LDAP_BASE`
+  without the recipient filter and requests only the name attribute. These matches never grant access to transfers.
+  Configure only claims your provider controls and users cannot change, with attributes that identify one person.
+  For example, if the provider sends a verified email and puts the account UPN in `name`, use
+  `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS=email=mail,name=userPrincipalName`. Omit the second pair if `name`
+  is free text. You can specify up to three pairs. The first unique exact match with a readable name wins.
+  If none succeeds, or LDAP is unavailable, the provider's name stays until the next sign-in.
 - People are looked up when they sign in. Who isn't in the directory, or is found twice, comes in as well, but can't open
   what is for people chosen in it. Someone who is taken out of the directory keeps what they are signed in for: until the
   provider's sign-in ends, 12 hours at most.

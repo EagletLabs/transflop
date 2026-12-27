@@ -391,6 +391,65 @@ fn the_configured_display_name_is_refreshed_at_sign_in() {
 }
 
 #[test]
+fn a_profile_can_supply_a_name_but_never_recipient_access() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = f.vars();
+    for (key, value) in &mut vars {
+        match *key {
+            "LDAP_JOIN_CLAIM" => *value = "email".into(),
+            "LDAP_JOIN_ATTRIBUTE" => *value = "mail".into(),
+            _ => {}
+        }
+    }
+    vars.push(("LDAP_FILTER", "(&(objectClass=person)(sAMAccountName=*))".into()));
+    vars.push(("LDAP_USE_DISPLAY_NAME", "true".into()));
+    vars.push(("LDAP_DISPLAY_NAME_LOOKUPS", "email=mail,name=userPrincipalName".into()));
+    let s = p.server_with(&borrowed(&vars));
+    let sam = s.sign_in(person("sam"));
+    let (id, _) = sent(&s, &sam, vec!["bakkern".into()]).unwrap();
+    let login = |name: &str, email: &str, checked: bool| {
+        let claims = serde_json::json!({"sub":"1", "name":name, "email":email, "email_verified":checked});
+        let cookie = come(&p, &s, claims, "");
+        let me = s.get_as(&cookie, "/api/me").json::<Me>();
+        (me.name, s.open(&cookie, &id, "").status)
+    };
+    let before = f.inside.searches.load(Ordering::SeqCst);
+    assert_eq!(login("noor@corp", "noor@example.com", true), ("Noor Bakker".into(), 200));
+    assert_eq!(f.inside.searches.load(Ordering::SeqCst), before + 1);
+
+    // Remove the account from the recipient filter. Only the exact email matches the profile.
+    f.inside.people.lock().unwrap()[0].retain(|(k, _)| *k != "sAMAccountName");
+    assert!(found(&s, &sam, "noor@example.com").is_empty());
+    assert_eq!(login("login@corp", "noor@example.com", true), ("Noor Bakker".into(), 403));
+    assert_eq!(login("noor@corp", "alias@example.com", true), ("Noor Bakker".into(), 403));
+    assert_eq!(login("noor@corp", "noor@example.com", false), ("noor@corp".into(), 403));
+    assert_eq!(login("noor*@corp", "alias@example.com", true), ("noor*@corp".into(), 403));
+
+    // Neither of the exact matches is unique.
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        people[1][3].1 = "noor@example.com";
+        people[1][4].1 = "noor@corp";
+    }
+    assert_eq!(login("noor@corp", "noor@example.com", true), ("noor@corp".into(), 403));
+}
+
+#[test]
+fn extra_profile_searches_require_both_settings() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    for pair in [("LDAP_USE_DISPLAY_NAME", "true"), ("LDAP_DISPLAY_NAME_LOOKUPS", "name=userPrincipalName")] {
+        let mut vars = f.vars();
+        vars.push(("LDAP_FILTER", "(sAMAccountName=*)".into()));
+        vars.push((pair.0, pair.1.into()));
+        let s = p.server_with(&borrowed(&vars));
+        let before = f.inside.searches.load(Ordering::SeqCst);
+        let cookie = come(&p, &s, serde_json::json!({"sub":"1", "name":"noor2@corp"}), "");
+        assert_eq!(s.get_as(&cookie, "/api/me").json::<Me>().name, "noor2@corp");
+        assert_eq!(f.inside.searches.load(Ordering::SeqCst), before + 1);
+    }
+}
+
+#[test]
 fn nothing_goes_to_a_directory_that_is_not_trusted() {
     let found = |f: &Fake, more: &[(&'static str, String)]| {
         let mut vars = f.vars();
@@ -441,6 +500,10 @@ fn settings_that_cannot_be() {
         ("LDAP_CA_CERT", "/there/is/no/such"),
         ("LDAP_STARTTLS", "maybe"),
         ("LDAP_USE_DISPLAY_NAME", "maybe"),
+        ("LDAP_DISPLAY_NAME_LOOKUPS", "email"),
+        ("LDAP_DISPLAY_NAME_LOOKUPS", "email=mail)(uid=*"),
+        ("LDAP_DISPLAY_NAME_LOOKUPS", "=mail"),
+        ("LDAP_DISPLAY_NAME_LOOKUPS", "a=a,b=b,c=c,d=d"),
     ] {
         let said = of(&[(k, v)]).unwrap_err();
         assert!(said.contains("TRANSFER_LDAP"), "{said}");
