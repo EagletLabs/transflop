@@ -96,6 +96,8 @@
  "admin.didAllow": "%% heeft de verlenging van %% goedgekeurd",
  "admin.didRefuse": "%% heeft de verlenging van %% afgewezen",
  "admin.didDelete": "%% heeft %% verwijderd",
+ "admin.noticeSet": "%% heeft een onderhoudsbericht gepland",
+ "admin.noticeCleared": "%% heeft het onderhoudsbericht verwijderd",
  "admin.didLimits": "%% heeft de limieten gewijzigd: %%",
  "admin.nowLongest": "maximaal %% zonder goedkeuring",
  "admin.nowPerPerson": "per gebruiker %%",

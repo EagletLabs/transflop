@@ -335,6 +335,10 @@ fn sentence(v: &View, e: &Event) -> String {
         Did::Deleted => "admin.didDelete",
         Did::Mailed => "admin.didMail",
         Did::AskedRoom | Did::RoomAllowed | Did::RoomRefused | Did::RoomSet => return about_room(v, e),
+        Did::Limits if e.what.starts_with("maintenance=") => {
+            let key = if e.what == "maintenance=off" { "admin.noticeCleared" } else { "admin.noticeSet" };
+            return v.words.with(key, &[who]);
+        }
         Did::Limits => return v.words.with("admin.didLimits", &[who, &limits_changed(v, &e.what)]),
     };
     v.words.with(key, &[who, &what])

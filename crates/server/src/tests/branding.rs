@@ -126,3 +126,15 @@ fn optional_configmap_can_start_and_end_with_an_empty_projection() {
     fs::remove_file(manifest).unwrap();
     assert!(!read().custom);
 }
+
+#[test]
+fn separate_canvas_pages_get_the_scheduler_from_the_server() {
+    let s = serve(&[]);
+    fs::write(s.data.0.join("web/index.html"), "<body><canvas id=page></canvas></body>").unwrap();
+    let page = s.get("/admin");
+    let html = String::from_utf8(page.body).unwrap();
+    assert!(html.contains("/maintenance.js?v=") && !html.contains("?v=page"));
+    let script = s.get("/maintenance.js");
+    assert_eq!(script.header("Content-Type"), ["text/javascript; charset=utf-8"]);
+    assert!(String::from_utf8(script.body).unwrap().contains("/api/admin/maintenance"));
+}

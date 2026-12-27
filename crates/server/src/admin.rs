@@ -23,6 +23,7 @@ pub fn answer(req: &mut Request, app: &App, path: &str) -> Option<Result<Answer,
         return Some(Err(Why::Gone));
     }
     Some(match what {
+        "maintenance" => crate::maintenance::admin(req, app, &who),
         "overview" => overview(app),
         "unread" => Ok(json(200, &Unread { damaged: app.store.unread as u32, old: app.store.old() as u32 })),
         "transfers" => Ok(json(200, &there(app).iter().map(|n| held(app, n)).collect::<Vec<_>>())),

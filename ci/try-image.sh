@@ -40,7 +40,7 @@ start() {
 start -e TRANSFER_DEV_USER=sam
 docker exec "$name" transflop --health || fail "--health"
 curl -fsS "$at/" | grep -q '<title>Transflop</title>' || fail "the page"
-for f in start.js transflop_web.js transflop_web_bg.wasm; do curl -fsS -o /dev/null "$at/$f" || fail "$f"; done
+for f in start.js maintenance.js api/maintenance transflop_web.js transflop_web_bg.wasm; do curl -fsS -o /dev/null "$at/$f" || fail "$f"; done
 
 # (Each `who` is a browser of its own: a file with its cookies.)
 who=sender

@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::{folder, now};
 
-const ROUTES: [&str; 10] = ["overview", "unread", "transfers", "decide", "decide-room", "room", "delete", "limits", "mail", "log"];
+const ROUTES: [&str; 11] = ["maintenance", "overview", "unread", "transfers", "decide", "decide-room", "room", "delete", "limits", "mail", "log"];
 
 fn admin(s: &Running) -> String {
     s.sign_in(Person { admin: true, ..person("kim") })
@@ -377,4 +377,29 @@ fn what_was_written_before_is_still_read() {
     }
     let p: crate::users::Profile = serde_json::from_value(old).unwrap();
     assert!(p.room.is_none() && p.room_asked.is_none() && !p.room_refused);
+}
+
+#[test]
+fn maintenance_is_private_until_it_starts_and_survives_restarts() {
+    use serde_json::{json, Value};
+    let route = "/api/admin/maintenance";
+    let s = serve(&[]);
+    let kim = admin(&s);
+    let t = now();
+    let schedule = |message: &str, start, end| json!({"action":"set", "message":message, "start":start, "end":end});
+    for bad in [schedule(" ", t, t + DAY), schedule("bad", t, t), schedule("late", t-60, t-1), schedule("bad", t+90, t+60), schedule(&"x".repeat(501), t, t+60)] {
+        assert_eq!(s.post_as(&kim, route, &bad).why(), Why::Bad);
+    }
+    let future = schedule("Planned", t+600, t+DAY);
+    assert_eq!(s.post_as(&kim, route, &future).status, 200);
+    assert!(s.get("/api/maintenance").json::<Value>()["notice"].is_null());
+    s.app.store.set_limits(Limits { warn_at: 69, ..s.app.store.limits() }).unwrap();
+    let s = serve_on(s.data.clone(), &[]);
+    let kim = admin(&s);
+    assert_eq!(s.post_as(&kim, route, &json!({"action":"get"})).json::<Value>()["notice"]["message"], "Planned");
+    assert_eq!(s.post_as(&kim, route, &schedule("  Hello  ", t, t+DAY)).status, 200);
+    assert_eq!(s.get("/api/maintenance").json::<Value>()["notice"]["message"], "Hello");
+    assert_eq!(s.post_as(&kim, route, &json!({"action":"clear"})).status, 200);
+    assert!(s.get("/api/maintenance").json::<Value>()["notice"].is_null());
+    assert_eq!(s.app.store.limits().warn_at, 69);
 }

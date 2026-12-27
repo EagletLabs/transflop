@@ -6,6 +6,9 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use tiny_http::{Request, Response};
 
+// Serve the scheduler even when TRANSFER_WEB points at a separately packaged canvas application.
+const MAINTENANCE: &str = include_str!("../../web/static/maintenance.js");
+
 const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 fn content_type(name: &str) -> &'static str {
@@ -29,6 +32,7 @@ fn stamp(path: &Path) -> Option<String> {
 fn mark(web: &Path, branding: &str) -> String {
     let mut all = Sha256::new();
     all.update(branding);
+    all.update(MAINTENANCE);
     for name in ["index.html", "start.js", "transflop_web.js", "transflop_web_bg.wasm"] {
         all.update(stamp(&web.join(name)).unwrap_or_default());
         all.update(b"/");
@@ -39,6 +43,10 @@ fn mark(web: &Path, branding: &str) -> String {
 /// Sends a file of the page. An address that is no file is a transfer's (`/k3v9…`) or `/admin`: the page itself,
 /// which finds out what to show.
 pub fn send(req: Request, app: &App, path: &str) {
+    if path == "/maintenance.js" {
+        respond(req, Response::from_string(MAINTENANCE).with_header(header("Content-Type", content_type(path))).with_header(header("Cache-Control", "no-store")));
+        return;
+    }
     let brand = app.branding();
     if matches!(path, "/branding.json" | "/favicon.ico") {
         let (bytes, mime) = match (path, &brand.favicon) {
@@ -77,6 +85,7 @@ pub fn send(req: Request, app: &App, path: &str) {
     }
     if index {
         let html = std::fs::read_to_string(&file).unwrap_or_default()
+            .replace("</body>", r#"<script type="module" src="/maintenance.js?v=page"></script></body>"#)
             .replace("?v=page", &format!("?v={}", tag.trim_matches('"')))
             .replace("{brand}", &brand.html_name());
         respond(req, dress(Response::from_data(html).boxed()).with_header(header("Content-Type", content_type(name))));

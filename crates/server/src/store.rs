@@ -292,12 +292,21 @@ impl Drop for Taken {
     }
 }
 
+// Keep the original limits at the top level so earlier data directories work unchanged.
+#[derive(Clone, Serialize, Deserialize)]
+struct Policy {
+    #[serde(flatten)]
+    limits: Limits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maintenance: Option<crate::maintenance::Notice>,
+}
+
 pub struct Store {
     dir: PathBuf,
     limits_at: PathBuf,
     keys: Arc<Keys>,
     min_free: u64,
-    limits: Mutex<Limits>,
+    policy: Mutex<Policy>,
     all: Mutex<HashMap<String, Arc<Transfer>>>,
     /// Each person's: what counts towards their storage, and which key is theirs, changes one at a time.
     turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -512,7 +521,7 @@ impl Store {
         let limits_at = data.join("limits");
         let limits = match std::fs::read(&limits_at) {
             Ok(b) => keys.unseal("limits", &b).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())).map_err(|e| format!("{} can't be read: {e}", limits_at.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => first,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy { limits: first, maintenance: None },
             Err(e) => return Err(format!("{} can't be read: {e}", limits_at.display())),
         };
         let mut all = HashMap::new();
@@ -561,10 +570,10 @@ impl Store {
             let id = t.note().id;
             all.insert(id, Arc::new(t));
         }
-        let s = Store { dir, limits_at, keys, min_free, limits: Mutex::new(limits), all: Mutex::new(all), turns: Default::default(), old: Mutex::new(old), unread };
+        let s = Store { dir, limits_at, keys, min_free, policy: Mutex::new(limits), all: Mutex::new(all), turns: Default::default(), old: Mutex::new(old), unread };
         s.remove_rest();
         if again && s.limits_at.exists() {
-            s.save_limits(&s.limits()).map_err(|e| format!("{} can't be written: {e}", s.limits_at.display()))?;
+            s.save_policy(&lock(&s.policy)).map_err(|e| format!("{} can't be written: {e}", s.limits_at.display()))?;
         }
         Ok(s)
     }
@@ -580,10 +589,10 @@ impl Store {
     // ---- The limits, and what is used
 
     pub fn limits(&self) -> Limits {
-        lock(&self.limits).clone()
+        lock(&self.policy).limits.clone()
     }
 
-    fn save_limits(&self, l: &Limits) -> std::io::Result<()> {
+    fn save_policy(&self, l: &Policy) -> std::io::Result<()> {
         write_whole(&self.limits_at, &self.keys.seal("limits", &serde_json::to_vec(l).map_err(std::io::Error::other)?)?)
     }
 
@@ -592,9 +601,23 @@ impl Store {
         if new.longest == 0 || !(1..=100).contains(&new.warn_at) {
             return Err(Why::Bad);
         }
-        let mut limits = lock(&self.limits);
-        self.save_limits(&new).map_err(failed("the limits couldn't be written"))?;
-        *limits = new;
+        self.change_policy(|p| p.limits = new)
+    }
+
+    pub fn maintenance(&self) -> Option<crate::maintenance::Notice> {
+        lock(&self.policy).maintenance.clone()
+    }
+
+    pub fn set_maintenance(&self, notice: Option<crate::maintenance::Notice>) -> Result<(), Why> {
+        self.change_policy(|p| p.maintenance = notice)
+    }
+
+    fn change_policy(&self, change: impl FnOnce(&mut Policy)) -> Result<(), Why> {
+        let mut policy = lock(&self.policy);
+        let mut next = policy.clone();
+        change(&mut next);
+        self.save_policy(&next).map_err(failed("the settings couldn't be written"))?;
+        *policy = next;
         Ok(())
     }
 

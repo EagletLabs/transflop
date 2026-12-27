@@ -1,7 +1,7 @@
 # The API
 
 JSON over HTTP; the exact shapes are in [crates/shared/src/api.rs](../crates/shared/src/api.rs). Sizes are bytes, times
-seconds (moments: since 1970). Every route under `/api/` is a `POST`, but for `/api/config` and `/api/me`.
+seconds (moments: since 1970). Every route under `/api/` is a `POST`, except `/api/config`, `/api/maintenance` and `/api/me`.
 
 - Each `POST` needs the header `X-Transfer-Request: 1`: a page of another site can't send it. The body is JSON (`null` when
   nothing is asked), but for `/api/piece`, which takes a file's bytes.
@@ -113,6 +113,7 @@ finds no unique identity. The field is for display and can change at the next si
 
 | Route | Takes | Gives |
 | --- | --- | --- |
+| `GET /api/maintenance` (anyone) | | Server time `now`, seconds until `refresh`, and active `notice` or `null` |
 | `GET /api/config` (anyone) | | What can be chosen, and the limits |
 | `GET /api/me` | | Who is signed in, their settings, what they use and may use, and in `room` how much more can be asked for and what was asked |
 | `/api/mine` | `null` | `{"transfers": […]}`, newest first |
@@ -135,6 +136,7 @@ They see names, sizes and dates, never what is in a file or a text.
 
 | Route | Takes | Gives |
 | --- | --- | --- |
+| `/api/admin/maintenance` | `{"action":"get"}`, `{"action":"set","message":"…","start":…,"end":…}` or `{"action":"clear"}` | Server time `now` and active or scheduled `notice` or `null`. Start is inclusive, end exclusive. Use Unix seconds. |
 | `/api/admin/overview` | `null` | What is used, day by day and per person, who asks for longer or for more storage, and the limits |
 | `/api/admin/unread` | `null` | `{"damaged", "old"}`: how many transfers on the disk can't be read, and how many version 1 left |
 | `/api/admin/transfers` | `null` | Every transfer, with an `id` for `decide` and `delete` only: it opens nothing |

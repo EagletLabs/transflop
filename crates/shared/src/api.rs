@@ -4,6 +4,7 @@
 //! | Route | Takes | Gives | For |
 //! | --- | --- | --- | --- |
 //! | `GET /api/config` | | `Config` | anyone |
+//! | `GET /api/maintenance` | | active notice and refresh interval | anyone |
 //! | `GET /api/me` | | `Me` | signed in, else `SignIn` |
 //! | `GET /sign-in?to=/path`, `GET /oidc-callback` | | a way on | anyone |
 //! | `POST /api/sign-out` | `null` | `true` | signed in |
@@ -36,6 +37,7 @@
 //! | `/api/admin/decide-room` | `Decide`, with a person's id | `true` | admins |
 //! | `/api/admin/room` | `SetRoom` | `true` | admins |
 //! | `/api/admin/delete` | `Id` | `true` | admins |
+//! | `/api/admin/maintenance` | get, set or clear | current or scheduled notice | admins |
 //! | `/api/admin/limits` | `Limits` | `true` | admins |
 //! | `/api/admin/mail` | `MailRules` | `true` | admins |
 //! | `/api/admin/log` | `LogAsk` | `Vec<Event>`, newest first | admins |

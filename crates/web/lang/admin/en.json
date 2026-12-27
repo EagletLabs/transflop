@@ -96,6 +96,8 @@
  "admin.didAllow": "%% allowed %% to be kept longer",
  "admin.didRefuse": "%% refused to keep %% longer",
  "admin.didDelete": "%% deleted %%",
+ "admin.noticeSet": "%% scheduled a maintenance notice",
+ "admin.noticeCleared": "%% removed the maintenance notice",
  "admin.didLimits": "%% changed the limits: %%",
  "admin.nowLongest": "at most %% without asking",
  "admin.nowPerPerson": "%% per person",

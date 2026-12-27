@@ -96,6 +96,8 @@
  "admin.didAllow": "%% a autorisé la prolongation de %%",
  "admin.didRefuse": "%% a refusé la prolongation de %%",
  "admin.didDelete": "%% a supprimé %%",
+ "admin.noticeSet": "%% a planifié un avis de maintenance",
+ "admin.noticeCleared": "%% a supprimé l’avis de maintenance",
  "admin.didLimits": "%% a modifié les limites : %%",
  "admin.nowLongest": "maximum de %% sans demande",
  "admin.nowPerPerson": "%% par personne",

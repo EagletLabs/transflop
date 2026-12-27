@@ -96,6 +96,8 @@
  "admin.didAllow": "%% aprobó la ampliación de %%",
  "admin.didRefuse": "%% rechazó la ampliación de %%",
  "admin.didDelete": "%% eliminó %%",
+ "admin.noticeSet": "%% programó un aviso de mantenimiento",
+ "admin.noticeCleared": "%% eliminó el aviso de mantenimiento",
  "admin.didLimits": "%% cambió los límites: %%",
  "admin.nowLongest": "máximo de %% sin solicitar",
  "admin.nowPerPerson": "%% por persona",

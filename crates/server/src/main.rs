@@ -19,6 +19,7 @@ mod room;
 mod sealed;
 mod secrets;
 mod sessions;
+mod maintenance;
 mod store;
 #[cfg(test)]
 mod tests;

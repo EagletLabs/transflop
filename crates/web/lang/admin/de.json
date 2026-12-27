@@ -96,6 +96,8 @@
  "admin.didAllow": "%% hat die Verlängerung für %% genehmigt",
  "admin.didRefuse": "%% hat die Verlängerung für %% abgelehnt",
  "admin.didDelete": "%% hat %% gelöscht",
+ "admin.noticeSet": "%% hat einen Wartungshinweis geplant",
+ "admin.noticeCleared": "%% hat den Wartungshinweis entfernt",
  "admin.didLimits": "%% hat die Limits geändert: %%",
  "admin.nowLongest": "höchstens %% ohne Antrag",
  "admin.nowPerPerson": "%% pro Person",

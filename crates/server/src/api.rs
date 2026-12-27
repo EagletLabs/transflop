@@ -62,6 +62,7 @@ fn yes() -> Result<Answer, Why> {
 pub fn answer(req: &mut Request, app: &App, path: &str) -> Answer {
     if *req.method() == Method::Get {
         match path {
+            "/api/maintenance" => return crate::maintenance::public(app),
             "/api/config" => return json(200, &config(app)),
             "/api/me" => return me(req, app).unwrap_or_else(no),
             _ => {}
