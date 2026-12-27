@@ -85,7 +85,7 @@ fn allowed(rules: &MailRules, to: &Address) -> bool {
 }
 
 /// One bare address. Not one that names a machine by number: that has no domain to look at.
-fn address(typed: &str) -> Option<Address> {
+pub(crate) fn address(typed: &str) -> Option<Address> {
     let a: Address = typed.trim().parse().ok()?;
     (typed.len() <= 254 && !a.domain().starts_with('[')).then_some(a)
 }

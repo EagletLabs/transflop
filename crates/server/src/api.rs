@@ -188,7 +188,8 @@ fn decided(app: &App, what: What, t: Terms, was: Option<&Note>) -> Result<Decide
 /// Who is signed in, with what is kept about them (made when this is the first time they are seen).
 pub fn signed(req: &Request, app: &App) -> Result<(Person, Profile), Why> {
     let who = app.sessions.person(req).ok_or(Why::SignIn)?;
-    let profile = app.people.came(&who).map_err(|e| {
+    // A previous session must not overwrite profile details from a more recent sign-in.
+    let profile = app.people.get(&who.id).map_or_else(|| app.people.came(&who), Ok).map_err(|e| {
         error!("a profile couldn't be written: {}", e.kind());
         Why::Failed
     })?;
@@ -446,7 +447,7 @@ fn me(req: &Request, app: &App) -> Result<Answer, Why> {
     Ok(json(
         200,
         &Me {
-            transfers: app.store.owned_all(&who.id).len() as u32,
+            transfers: app.store.mine(&who).len() as u32,
             waiting: if who.admin { (app.store.wishes().len() + crate::room::waiting(app).len()) as u32 } else { 0 },
             used: app.store.used_by(&who.id),
             most: crate::room::most(&limits, Some(&p)),
@@ -479,7 +480,7 @@ fn mine(req: &mut Request, app: &App) -> Result<Answer, Why> {
         sender: n.sender,
         id: n.id,
     };
-    Ok(json(200, &Mine { transfers: app.store.owned_all(&who.id).into_iter().map(one).collect() }))
+    Ok(json(200, &Mine { transfers: app.store.mine(&who).into_iter().map(one).collect() }))
 }
 
 fn change(req: &mut Request, app: &App) -> Result<Answer, Why> {

@@ -30,6 +30,8 @@ const MOST_AT_ONCE: usize = 16;
 /// Letters of a name, address or department.
 const MOST_SHOWN_WORDS: usize = 200;
 const MAIL: &str = "mail";
+/// Refuse incomplete results instead of linking a partial set of people.
+const MOST_LINKED: usize = 32;
 const DEPARTMENT: &str = "department";
 /// Where login names are, besides the attribute that signing in goes by. (One a directory doesn't have finds nobody.)
 const LOGINS: [&str; 2] = ["uid", "sAMAccountName"];
@@ -137,9 +139,23 @@ impl Asking<'_> {
         }
         let more = result.rc == 4 || entries.len() > most;
         // (The library panics on an answer that is no answer.)
+        let count = entries.len();
         let mut people: Vec<Entry> = entries.into_iter().filter_map(|raw| catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(raw))).ok()).filter_map(|e| self.of.colleague(&e)).collect();
+        // An unreadable record also makes the result incomplete.
+        let more = more || people.len() != count;
         people.truncate(most);
         Ok((people, more))
+    }
+
+    fn by_mail(&mut self, email: &str) -> Result<Vec<Entry>, &'static str> {
+        let filter = format!("({MAIL}={})", escaped(email));
+        let (mut entries, more) = self.find(&filter, MOST_LINKED)?;
+        if more || entries.iter().any(|e| !e.colleague.mail.eq_ignore_ascii_case(email)) {
+            return Err("incomplete or inconsistent directory results for email linking");
+        }
+        entries.sort_by(|a, b| a.colleague.id.cmp(&b.colleague.id));
+        entries.dedup_by(|a, b| a.colleague.id == b.colleague.id);
+        Ok(entries)
     }
 
     /// A profile lookup requests only a display name. It cannot return a recipient id.
@@ -207,6 +223,9 @@ impl Directory {
             if !is_attribute(a) {
                 return Err(format!("TRANSFER_LDAP_{name}_ATTRIBUTE must be the name of an attribute"));
             }
+        }
+        if to.join_provider && (to.join_claim != "email" || !to.join_attribute.eq_ignore_ascii_case(MAIL)) {
+            return Err("TRANSFER_LDAP_JOIN_PROVIDER requires TRANSFER_LDAP_JOIN_CLAIM=email and TRANSFER_LDAP_JOIN_ATTRIBUTE=mail".into());
         }
         if to.display_name_lookups.len() > 3 || to.display_name_lookups.iter().any(|(claim, attr)| claim.is_empty() || !is_attribute(attr)) {
             return Err("TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS expects up to three claim=attribute pairs".into());
@@ -364,6 +383,23 @@ impl Directory {
         }).ok().flatten()
     }
 
+    pub fn join_provider(&self) -> bool {
+        self.to.join_provider
+    }
+
+    /// The caller has verified the OIDC email. Only filtered, complete, exact mail matches
+    /// can grant recipient rights. Display-only searches never contribute an identifier.
+    pub fn linked(&self, email: &str) -> Result<(Place, Option<String>), Why> {
+        let entries = self.ask(|a| a.by_mail(email))?;
+        if entries.is_empty() {
+            return Ok((Place::None, None));
+        }
+        let mut names = entries.iter().filter(|e| e.has_name).map(|e| &e.colleague.name);
+        let name = names.next().filter(|n| self.use_display_name() && names.all(|other| other == *n)).cloned();
+        let ids = entries.into_iter().map(|e| e.colleague.id).collect();
+        Ok((Place::Linked(ids), name))
+    }
+
     /// The stable directory identity and optional display name from the same lookup.
     pub fn place(&self, value: String) -> (Place, Option<String>) {
         match self.ask(|a| a.only(&[&self.to.join_attribute], &value)) {
@@ -399,18 +435,30 @@ pub fn settled(directory: Option<&Directory>, names: Vec<Whom>, before: &[Whom])
         names.iter().filter_map(had).for_each(add);
         return Ok(out);
     }
-    let all = d.ask(|a| {
-        names
-            .iter()
-            .map(|w| match (had(w), w) {
-                (Some(w), _) => Ok(Some(w)),
-                (None, Whom::Known(c)) => Ok(a.by_id(&c.id)?.map(Whom::Known)),
-                (None, Whom::Typed(t)) => Ok(a.only(&[&d.to.name_attribute, MAIL, &d.to.join_attribute, LOGINS[0], LOGINS[1]], t)?.map(|e| Whom::Known(e.colleague))),
-            })
-            .collect::<Result<Vec<_>, &'static str>>()
-    })?;
-    for w in all {
-        add(w.ok_or(Why::NotKnown)?);
+    d.ask(|a| {
+        for w in names {
+            let item = match (had(&w), w) {
+                (Some(w), _) => Some(w),
+                (None, Whom::Known(c)) => a.by_id(&c.id)?.map(Whom::Known),
+                (None, Whom::Typed(t)) if d.join_provider() && crate::mail::address(&t).is_some() => {
+                    let entries = a.by_mail(&t)?;
+                    if entries.is_empty() {
+                        return Ok(Err(Why::NotKnown));
+                    }
+                    for entry in entries {
+                        add(Whom::Known(entry.colleague));
+                    }
+                    continue;
+                }
+                (None, Whom::Typed(t)) => a.only(&[&d.to.name_attribute, MAIL, &d.to.join_attribute, LOGINS[0], LOGINS[1]], &t)?.map(|e| Whom::Known(e.colleague)),
+            };
+            let Some(item) = item else { return Ok(Err(Why::NotKnown)) };
+            add(item);
+        }
+        Ok(Ok(()))
+    })??;
+    if out.len() > transflop_shared::api::MOST_NAMED {
+        return Err(Why::Bad);
     }
     Ok(out)
 }

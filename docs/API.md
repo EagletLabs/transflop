@@ -73,6 +73,8 @@ file out again. What is never finished goes a day after its last piece.
 - `limit`: how many times each file can be downloaded, or `null`. After the last time it is deleted.
 - `who`: `"anyone"`, or `{"named": ["sam@example.com", "noor"]}` (e-mail addresses, login names, or full names such as `"Noor Bakker"`: everyone with exactly that name).
   If you enable LDAP display names, a full name on an older transfer cannot grant access by itself.
+  With [verified email linking](CONFIGURATION.md#linking-logins-by-verified-email), a typed email resolves to
+  the eligible directory IDs sharing the address. Any linked sign-in matching a selected ID can open the transfer.
   With a directory one of them can also be `{"id", "name", "mail", "department"}` as `/api/people` gave it; only the
   `id` counts, and a name that is typed is taken when the directory has exactly one person like that. `"signed_in"` is only
   still there for what was sent that way before: it can't be chosen any more.

@@ -11,7 +11,7 @@
 //! The list of all is never locked together with a note.
 
 use crate::sealed::{self, FileKey, Keys, Locked, Reader};
-use crate::users::{People, Person, Place, Profile};
+use crate::users::{People, Person, Profile};
 use transflop_shared::api::{Limits, Terms, What, Who, Whom, Wish, BLOCK};
 use transflop_shared::{Keep, NewFile, Why, MOST_COMMENT, MOST_FILES, MOST_NAME};
 use serde::{Deserialize, Serialize};
@@ -142,7 +142,7 @@ fn size(w: &Whom) -> usize {
 
 impl Note {
     pub fn is_owner(&self, who: Option<&Person>) -> bool {
-        who.is_some_and(|p| p.id == self.owner)
+        who.is_some_and(|p| p.id == self.owner || p.other_owners.contains(&self.owner))
     }
 
     /// Who may open it: the one place that decides, for everything that is given away. `given`: whether this
@@ -181,7 +181,7 @@ impl Note {
                 let is = |n: &Whom| match n {
                     Whom::Typed(n) => typed(n),
                     // (Only the directory's own id: whatever they are called, now or then.)
-                    Whom::Known(c) => matches!(&p.place, Place::Known(id) if !id.is_empty() && *id == c.id),
+                    Whom::Known(c) => p.place.includes(&c.id),
                 };
                 if !names.iter().any(is) {
                     return Err(Why::NotForYou);
@@ -1080,6 +1080,18 @@ impl Store {
         all
     }
 
+    /// Keep the original owner on pre-link transfers so their encryption keys still apply.
+    pub fn mine(&self, who: &Person) -> Vec<Note> {
+        let mut notes = self.owned_all(&who.id);
+        for owner in &who.other_owners {
+            notes.extend(self.owned_all(owner));
+        }
+        if !who.other_owners.is_empty() {
+            notes.sort_by_key(|n| std::cmp::Reverse(n.created));
+        }
+        notes
+    }
+
     pub fn change(&self, t: &Transfer, terms: Decided) -> Result<(), Why> {
         let longest = self.limits().longest;
         t.change(|n| Ok(n.decide(terms, longest)))?.iter().for_each(|k| t.unlink(k));
@@ -1318,6 +1330,7 @@ impl Transfer {
 
 #[cfg(test)]
 pub mod tests {
+    use crate::users::Place;
     use super::*;
 
     pub struct Scratch(pub PathBuf);

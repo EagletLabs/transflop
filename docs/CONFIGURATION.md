@@ -92,6 +92,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | Display name in recipient searches. For Active Directory use `displayName`. |
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
+| `TRANSFER_LDAP_JOIN_PROVIDER` | `false` | [Link logins by verified email](#linking-logins-by-verified-email) within this installation. Requires `email` and `mail` below. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 
 The names are those of Fileflop, with `TRANSFER_` in front, except that its filter has a `{name}` in it and this one hasn't.
@@ -110,7 +111,7 @@ The names are those of Fileflop, with `TRANSFER_` in front, except that its filt
   `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS=email=mail,name=userPrincipalName`. Omit the second pair if `name`
   is free text. You can specify up to three pairs. The first unique exact match with a readable name wins.
   If none succeeds, or LDAP is unavailable, the provider's name stays until the next sign-in.
-- People are looked up when they sign in. Who isn't in the directory, or is found twice, comes in as well, but can't open
+- By default, people are looked up when they sign in. Who isn't in the directory, or is found twice, comes in as well, but can't open
   what is for people chosen in it. Someone who is taken out of the directory keeps what they are signed in for: until the
   provider's sign-in ends, 12 hours at most.
 - When the directory is away people can sign in, and send to everyone with the link. Choosing someone waits until it is
@@ -119,6 +120,35 @@ The names are those of Fileflop, with `TRANSFER_` in front, except that its filt
   grants access. Select the recipient from the directory and save the transfer again. Existing typed email addresses
   and logins continue to work. With the option off, typed full names still match the provider's name.
 - A version from before the directory can't read a transfer for people chosen in it, and leaves it alone.
+
+### Linking logins by verified email
+
+Enable this only when **every account with a given email belongs to one person**. Shared mailboxes,
+reassigned addresses or user-editable identifiers can give another person access to private transfers.
+The setting affects all users of this installation.
+
+```properties
+TRANSFER_LDAP_JOIN_PROVIDER=true
+TRANSFER_LDAP_JOIN_CLAIM=email
+TRANSFER_LDAP_JOIN_ATTRIBUTE=mail
+```
+
+- The provider must explicitly send `email_verified=true`. `TRANSFER_OIDC_TRUST_EMAIL` cannot enable linking.
+  At sign-in Transflop finds all eligible directory entries with the exact email, ignoring ASCII case.
+  The existing search base and recipient filter apply. More than 32 entries, incomplete results or a directory
+  failure prevent linking and fail the sign-in. A previously linked account needs a confirmed match to sign in.
+- Within one data directory and issuer, the first linked login supplies the primary profile, settings
+  and key for new transfers. Further logins with the same verified email share that profile.
+  Each existing login must sign in once to add its previous transfers. Sign in again to refresh an older session.
+  Those transfers retain their original owner, key and storage accounting. Keep the original data and master key.
+  A change of verified address on a linked login, or replacement of every linked directory ID, blocks automatic relinking.
+- A session can open a transfer for **any** of its currently matched directory IDs. Typing an exact email as a new
+  recipient records the matching IDs. Selecting a specific directory entry records that ID. A removed or filtered
+  ID stops matching on the next sign-in. An administrator role belongs only to the current sign-in.
+- With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`, the shared directory name is used when the readable names agree.
+  If they differ, the configured display-only lookups can resolve the current login. Otherwise the OIDC name remains.
+- Turning linking off returns to per-subject sign-ins. It does not redistribute transfers created under the primary
+  profile. Back up the data before enabling linking. Older server versions may discard link metadata when saving profiles.
 
 ## The server
 

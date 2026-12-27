@@ -54,6 +54,10 @@ impl<'a> Browser<'a> {
     }
 }
 
+pub(super) fn download(s: &Running, cookie: &str, id: &str, key: &str) -> Vec<u8> {
+    Browser::new(s, cookie).gets(id, Some(&[key.to_owned()]), How::Plain).1.body
+}
+
 fn typed(p: &str) -> How {
     How::Locked(ZipPassword::Typed(p.into()))
 }

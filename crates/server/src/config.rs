@@ -58,6 +58,7 @@ pub struct Ldap {
     /// Optional claim-to-attribute pairs for display only, in order.
     pub display_name_lookups: Vec<(String, String)>,
     /// Someone who signs in is who has the value of this claim in this attribute.
+    pub join_provider: bool,
     pub join_claim: String,
     pub join_attribute: String,
 }
@@ -312,6 +313,7 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
                     let (claim, attr) = pair.split_once('=').ok_or("TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS expects claim=attribute pairs")?;
                     Ok::<_, String>((claim.trim().into(), attr.trim().into()))
                 }).collect::<Result<_, _>>()?,
+                join_provider: yes("LDAP_JOIN_PROVIDER")?,
                 join_claim: or("LDAP_JOIN_CLAIM", "preferred_username"),
                 join_attribute: or("LDAP_JOIN_ATTRIBUTE", "uid"),
             })

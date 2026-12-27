@@ -12,8 +12,10 @@ use std::sync::{Arc, Mutex};
 /// Someone who is signed in.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Person {
-    /// A digest of the provider and what it calls them: the same at every sign-in.
+    /// Digest of the provider and subject, or the primary linked profile id.
     pub id: String,
+    /// Original profiles whose existing transfers remain encrypted with their own keys.
+    pub other_owners: Vec<String>,
     pub name: String,
     /// When LDAP display names are enabled, a full name never grants access, even during an outage.
     pub directory_names: bool,
@@ -31,8 +33,31 @@ pub enum Place {
     None,
     /// The id of a `Colleague`.
     Known(String),
+    /// Only ids returned by the filtered directory search for this sign-in.
+    Linked(Vec<String>),
     /// It couldn't be asked when they signed in. What to look for.
     Unasked(String),
+}
+
+impl Place {
+    pub fn includes(&self, id: &str) -> bool {
+        !id.is_empty() && match self {
+            Self::Known(one) => one == id,
+            Self::Linked(ids) => ids.iter().any(|one| one == id),
+            Self::None | Self::Unasked(_) => false,
+        }
+    }
+}
+
+/// Stored inside the sealed primary profile. All identifiers are scoped to this data directory.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+struct Links {
+    /// Digest of issuer and verified address.
+    key: String,
+    /// Digests of issuer and subject, including the primary subject.
+    subjects: Vec<String>,
+    /// Last confirmed directory ids. Used to detect reassignment, never to grant access.
+    directory_ids: Vec<String>,
 }
 
 use transflop_shared::lang::Lang;
@@ -52,6 +77,8 @@ fn profile_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Lang, D::E
 /// What is kept about them, sealed. (Their name is kept too: admins see whose a transfer is.)
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    links: Option<Links>,
     pub name: String,
     pub email: String,
     pub login: String,
@@ -105,10 +132,65 @@ impl People {
     /// Makes the profile, with its key, the first time someone comes; later renews name and e-mail.
     pub fn came(&self, who: &Person) -> std::io::Result<Profile> {
         let mut all = lock(&self.all);
-        let p = match all.get(&who.id) {
-            Some(p) if p.name == who.name && p.email == who.email && p.login == who.login => return Ok(p.clone()),
+        self.record(&mut all, who, None)
+    }
+
+    /// Enrol an OIDC subject only after a fresh verified match. Serialize simultaneous
+    /// first sign-ins so only one profile becomes the primary for an address.
+    pub fn join(&self, who: &mut Person, issuer: &str) -> std::io::Result<()> {
+        let mut all = lock(&self.all);
+        let subject = who.id.clone();
+        let key = crate::store::digest(&format!("{} {}", issuer, who.email.to_ascii_lowercase()));
+        let mut primary = None;
+        let conflict = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        for (id, p) in all.iter() {
+            let Some(link) = &p.links else { continue };
+            if link.subjects.contains(&subject) && link.key != key {
+                return Err(conflict());
+            }
+            if link.key == key {
+                if primary.is_some() {
+                    return Err(conflict());
+                }
+                primary = Some((id.clone(), link.clone()));
+            }
+        }
+        let Place::Linked(ids) = &who.place else {
+            // An unlinked login can still use its own profile. Never open a shared
+            // profile or overwrite a link without confirming the directory identity.
+            if primary.is_some() || all.get(&subject).is_some_and(|p| p.links.is_some()) {
+                return Err(conflict());
+            }
+            return self.record(&mut all, who, None).map(|_| ());
+        };
+        if ids.is_empty() || who.email.is_empty() {
+            return Err(conflict());
+        }
+        let (id, mut links) = match primary {
+            Some((id, links)) => {
+                if !ids.iter().any(|v| links.directory_ids.contains(v)) {
+                    return Err(conflict());
+                }
+                (id, links)
+            }
+            None => (subject.clone(), Links { key, subjects: vec![], directory_ids: vec![] }),
+        };
+        if !links.subjects.contains(&subject) {
+            links.subjects.push(subject);
+        }
+        links.directory_ids.clone_from(ids);
+        who.other_owners = links.subjects.iter().filter(|v| **v != id && all.contains_key(*v)).cloned().collect();
+        who.id = id;
+        self.record(&mut all, who, Some(links)).map(|_| ())
+    }
+
+    fn record(&self, all: &mut HashMap<String, Profile>, who: &Person, links: Option<Links>) -> std::io::Result<Profile> {
+        let mut p = match all.get(&who.id) {
+            Some(p) if p.name == who.name && p.email == who.email && p.login == who.login
+                && links.as_ref().is_none_or(|link| p.links.as_ref() == Some(link)) => return Ok(p.clone()),
             Some(p) => Profile { name: who.name.clone(), email: who.email.clone(), login: who.login.clone(), ..p.clone() },
             None => Profile {
+                links: None,
                 name: who.name.clone(),
                 email: who.email.clone(),
                 login: who.login.clone(),
@@ -123,6 +205,9 @@ impl People {
                 language: Lang::Nl,
             },
         };
+        if links.is_some() {
+            p.links = links;
+        }
         self.save(&who.id, &p)?;
         all.insert(who.id.clone(), p.clone());
         Ok(p)
@@ -150,6 +235,39 @@ impl People {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verified_links_survive_restart_and_preserve_preexisting_keys() {
+        let s = crate::store::tests::Scratch::new();
+        let keys = Arc::new(Keys::open(&s.0, None, None, true).unwrap());
+        let people = People::open(&s.0, keys.clone()).unwrap();
+        let login = |id: &str| Person {
+            id: id.into(), name: "Noor".into(), email: "noor@example.com".into(),
+            place: Place::Linked(vec!["guid-a".into(), "guid-b".into()]), ..Default::default()
+        };
+        let a = people.came(&login("a")).unwrap();
+        let b = people.came(&login("b")).unwrap();
+        people.join(&mut login("a"), "issuer").unwrap();
+        people.join(&mut login("b"), "issuer").unwrap();
+        let people = People::open(&s.0, keys).unwrap();
+        let mut third = login("c");
+        people.join(&mut third, "issuer").unwrap();
+        assert_eq!((third.id.as_str(), third.other_owners), ("a", vec!["b".to_string()]));
+        assert!(people.get("a").unwrap().key == a.key && people.get("b").unwrap().key == b.key);
+        assert!(people.get("c").is_none());
+        let mut separate = login("other");
+        people.join(&mut separate, "another issuer").unwrap();
+        assert_eq!(separate.id, "other");
+        let mut reassigned = login("new");
+        reassigned.place = Place::Linked(vec!["new-guid".into()]);
+        assert!(people.join(&mut reassigned, "issuer").is_err());
+        let mut removed = login("b");
+        removed.place = Place::None;
+        assert!(people.join(&mut removed, "issuer").is_err());
+        removed.email.clear();
+        assert!(people.join(&mut removed, "issuer").is_err());
+        assert_eq!(people.all().len(), 3);
+    }
 
     #[test]
     fn a_profile_stays_with_its_person() {

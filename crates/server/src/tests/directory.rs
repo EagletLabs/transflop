@@ -478,6 +478,130 @@ fn nothing_goes_to_a_directory_that_is_not_trusted() {
     assert_eq!(found(&directory(Tls::None, "x"), &[("LDAP_BIND_PASSWORD", "x".into())]), 500);
 }
 
+fn linked_directory(f: &Fake) -> Vec<(&'static str, String)> {
+    let mut vars = f.vars();
+    for (key, value) in &mut vars {
+        match *key {
+            "LDAP_JOIN_CLAIM" => *value = "email".into(),
+            "LDAP_JOIN_ATTRIBUTE" => *value = "mail".into(),
+            _ => {}
+        }
+    }
+    vars.push(("LDAP_JOIN_PROVIDER", "true".into()));
+    vars.push(("LDAP_USE_DISPLAY_NAME", "true".into()));
+    vars.push(("LDAP_DISPLAY_NAME_LOOKUPS", "email=mail,name=userPrincipalName".into()));
+    let mut people = f.inside.people.lock().unwrap();
+    people[1][3].1 = "NOOR@example.com";
+    people[1].push(("sAMAccountName", "noor2"));
+    people.push(vec![("objectClass", "person"), ("objectGUID", "f007"), ("mail", "noor@example.com"),
+                     ("displayName", "Noor Bakker"), ("userPrincipalName", "noor3@corp"), ("sAMAccountName", "noor3")]);
+    people[3].push(("mail", "noor@example.com")); // outside the recipient filter
+    vars
+}
+
+#[test]
+fn three_logins_share_a_verified_email_and_each_eligible_directory_recipient() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let vars = linked_directory(&f);
+    let s = p.server_with(&borrowed(&vars));
+    let login = |sub: &str, email: &str, admin: bool| {
+        let groups = if admin { vec!["transfer-admins"] } else { vec![] };
+        come(&p, &s, serde_json::json!({"sub":sub,"name":format!("{sub}@corp"),"email":email,"groups":groups}), "")
+    };
+    let sam = s.sign_in(person("sam"));
+    let recipients = found(&s, &sam, "noor@example.com");
+    assert_eq!(recipients.len(), 3);
+    let (to_mail, resolved) = sent(&s, &sam, vec!["noor@example.com".into()]).unwrap();
+    assert_eq!(resolved.len(), 3);
+    let ids: Vec<_> = recipients.iter().map(|c| sent(&s, &sam, vec![Whom::Known(c.clone())]).unwrap().0).collect();
+    let first = login("noor", "noor@example.com", true);
+    let (own, _) = s.send(&first, terms(HOUR), &[("before.txt", b"private")]);
+    let owner = s.app.store.get(&own.id).unwrap().note().owner;
+    let original = s.app.people.get(&owner).unwrap();
+    let second = login("noor2", "NOOR@example.com", false);
+    let third = login("noor3", "noor@example.com", false);
+    for cookie in [&first, &second, &third] {
+        let me = s.get_as(cookie, "/api/me").json::<Me>();
+        assert_eq!(me.name, "Noor Bakker");
+        assert_eq!(me.admin, cookie == &first);
+        assert_eq!(me.transfers, 1);
+        assert_eq!(s.mine(cookie)[0].id, own.id);
+        assert_eq!(s.open(cookie, &to_mail, "").status, 200);
+        for id in &ids {
+            assert_eq!(s.open(cookie, id, "").status, 200);
+        }
+    }
+    assert!(s.app.people.get(&owner).unwrap().key == original.key);
+    assert_eq!(s.app.people.all().len(), 2); // sender and one linked profile
+    assert!(!s.on_the_disk("noor@example.com"));
+    let stranger = login("other", "other@example.com", false);
+    assert!(s.mine(&stranger).is_empty());
+    assert_eq!(s.open(&stranger, &ids[0], "").status, 403);
+    let unchecked = come(&p, &s, serde_json::json!({"sub":"stranger", "email":"noor@example.com", "email_verified":false}), "");
+    assert!(s.mine(&unchecked).is_empty());
+    assert_eq!(s.open(&unchecked, &ids[0], "").status, 403);
+    // Filter changes take effect at the next sign-in. Stored ids never grant recipient access.
+    let removed = recipients.iter().position(|c| c.id == "objectguid:f007").unwrap();
+    f.inside.people.lock().unwrap().pop();
+    let again = login("noor2", "noor@example.com", false);
+    assert_eq!(s.open(&again, &ids[removed], "").status, 403);
+    assert_eq!(s.open(&again, &ids[(removed + 1) % 3], "").status, 200);
+}
+
+#[test]
+fn old_transfers_keep_their_keys_and_link_only_after_each_login() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let vars = linked_directory(&f);
+    let s = p.server_with(&borrowed(&vars));
+    let login = |sub: &str| come(&p, &s, serde_json::json!({"sub":sub,"name":format!("{sub}@corp"),"email":"noor@example.com"}), "");
+    // Two profiles that predate linking. Recreate their existing subject ids without trusting a stored email.
+    let issuer = &s.app.settings.oidc.as_ref().unwrap().issuer;
+    let old = |sub: &str| s.sign_in(Person {
+        id: crate::store::digest(&format!("{issuer} {sub}")), email: "noor@example.com".into(), ..person(sub)
+    });
+    let restricted = || for_them(vec!["boers".into()]);
+    let (one, a) = s.send(&old("noor"), restricted(), &[("one.txt", b"one")]);
+    let (two, b) = s.send(&old("noor2"), restricted(), &[("two.txt", b"two")]);
+    let first = login("noor");
+    assert_eq!(s.mine(&first).len(), 1);
+    assert_eq!(s.open(&first, &two.id, "").status, 403);
+    let second = login("noor2");
+    assert_eq!(s.mine(&second).len(), 2);
+    let third = login("noor3");
+    assert_eq!(s.mine(&third).len(), 2);
+    assert_eq!(super::downloads::download(&s, &third, &one.id, &a[0]), b"one");
+    assert_eq!(super::downloads::download(&s, &third, &two.id, &b[0]), b"two");
+    let other_environment = p.server_with(&borrowed(&vars));
+    let separate = come(&p, &other_environment, serde_json::json!({"sub":"noor3","email":"noor@example.com"}), "");
+    assert!(other_environment.mine(&separate).is_empty());
+}
+
+#[test]
+fn account_linking_is_opt_in_and_requires_complete_directory_results() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = linked_directory(&f);
+    let linked = p.server_with(&borrowed(&vars));
+    vars.retain(|(k, _)| *k != "LDAP_JOIN_PROVIDER");
+    let s = p.server_with(&borrowed(&vars));
+    let first = come(&p, &s, serde_json::json!({"sub":"one","email":"noor@example.com"}), "");
+    s.send(&first, terms(HOUR), &[("first.txt", b"x")]);
+    let second = come(&p, &s, serde_json::json!({"sub":"two","email":"noor@example.com"}), "");
+    assert!(s.mine(&second).is_empty());
+    assert_eq!(s.app.people.all().len(), 2);
+    let d = linked.app.directory.as_ref().unwrap();
+    let (place, _) = d.linked("noor@example.com").unwrap();
+    assert!(!place.includes("objectguid:ff04"));
+    assert_eq!(d.linked("*@example.com").unwrap().0, Place::None);
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        let another = people[0].clone();
+        people.extend(vec![another; 35]);
+    }
+    assert!(d.linked("noor@example.com").is_err());
+    f.away(true);
+    assert!(d.linked("noor@example.com").is_err());
+}
+
 #[test]
 fn settings_that_cannot_be() {
     let base = [("LDAP_ADDRESS", "ldaps://ad.example.com"), ("LDAP_BASE", "dc=x")];
@@ -500,6 +624,8 @@ fn settings_that_cannot_be() {
         ("LDAP_CA_CERT", "/there/is/no/such"),
         ("LDAP_STARTTLS", "maybe"),
         ("LDAP_USE_DISPLAY_NAME", "maybe"),
+        ("LDAP_JOIN_PROVIDER", "maybe"),
+        ("LDAP_JOIN_PROVIDER", "true"),
         ("LDAP_DISPLAY_NAME_LOOKUPS", "email"),
         ("LDAP_DISPLAY_NAME_LOOKUPS", "email=mail)(uid=*"),
         ("LDAP_DISPLAY_NAME_LOOKUPS", "=mail"),

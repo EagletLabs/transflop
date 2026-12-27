@@ -195,6 +195,24 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
     if let Some(d) = &app.directory {
         who.directory_names = d.use_display_name();
         let claim = |key: &str| said(&claims, key).filter(|_| key != "email" || vouched(&claims, oidc));
+        if d.join_provider() {
+            // A trust override for legacy email delivery must never link accounts.
+            if email_verified(&claims) && crate::mail::address(&who.email).is_some() {
+                let (place, mut display) = d.linked(&who.email).map_err(|_| (503, "directory linking is unavailable"))?;
+                if display.is_none() {
+                    display = d.fallback_name(claim);
+                }
+                who.place = place;
+                if let Some(name) = display {
+                    who.name = name;
+                }
+            }
+            app.people.join(&mut who, bare(&oidc.issuer)).map_err(|e| match e.kind() {
+                std::io::ErrorKind::PermissionDenied => (403, "the linked account could not be verified"),
+                _ => (500, "a profile can't be kept"),
+            })?;
+            return Ok((who, ends));
+        }
         if let Some(value) = claim(d.claim()) {
             let (place, mut display) = d.place(value);
             if matches!(place, Place::None) {
@@ -386,11 +404,14 @@ fn said(claims: &Value, name: &str) -> Option<String> {
 /// Whether the e-mail address in it is theirs. One the provider didn't check is nobody's: anyone can have typed it, and
 /// transfers are for an address. What says no is a no, whatever the setting is.
 fn vouched(claims: &Value, oidc: &Oidc) -> bool {
+    email_verified(claims) || (claims["email_verified"].is_null() && oidc.trust_email)
+}
+
+fn email_verified(claims: &Value) -> bool {
     match &claims["email_verified"] {
         Value::Bool(yes) => *yes,
         // (Some providers send it as text.)
         Value::String(yes) => yes.eq_ignore_ascii_case("true"),
-        Value::Null => oidc.trust_email,
         _ => false,
     }
 }
@@ -405,6 +426,7 @@ fn person(claims: &Value, oidc: &Oidc, admin_group: Option<&str>) -> Option<Pers
     Some(Person {
         // (No issuer has a space in it: no two pairs give the same.)
         id: digest(&format!("{} {subject}", bare(&oidc.issuer))),
+        other_owners: Vec::new(),
         name: said(claims, "name").unwrap_or_else(|| login.clone()),
         email,
         login,
