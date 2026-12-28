@@ -301,6 +301,8 @@ fn handle(mut req: Request, app: &App) {
         }
     } else if path.starts_with("/d/") {
         crate::download::send(req, app, &path);
+    } else if let Some(response) = crate::oidc::before_page(&req, app, &path) {
+        respond(req, response);
     } else {
         crate::page::send(req, app, &path);
     }

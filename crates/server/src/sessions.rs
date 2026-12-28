@@ -13,8 +13,15 @@ pub fn language(req: &Request) -> transflop_shared::lang::Lang {
 }
 
 /// The longest someone stays signed in.
-const LONGEST: u64 = 12 * 3600;
+pub(crate) const LONGEST: u64 = 12 * 3600;
 const NAME: &str = "transfer";
+
+#[derive(Clone)]
+struct Session {
+    who: Person,
+    until: u64,
+    shared: Option<crate::oidc::shared::Binding>,
+}
 
 #[derive(Default)]
 pub struct Sessions {
@@ -24,7 +31,7 @@ pub struct Sessions {
     pub flow: crate::oidc::Flow,
     /// People reach this server over https only (`TRANSFER_PUBLIC_URL`), whatever a proxy says or forgets to say.
     https: bool,
-    all: Mutex<HashMap<String, (Person, u64)>>,
+    all: Mutex<HashMap<String, Session>>,
 }
 
 fn said_https(req: &Request) -> bool {
@@ -61,11 +68,16 @@ impl Sessions {
     }
 
     /// Signs someone in, until `ends` at most. Gives the word for their cookie.
+    #[cfg(test)]
     pub fn start(&self, who: Person, ends: u64) -> String {
+        self.start_bound(who, ends, None)
+    }
+
+    pub fn start_bound(&self, who: Person, ends: u64, shared: Option<crate::oidc::shared::Binding>) -> String {
         let (word, t) = (word(52), now());
         let mut all = lock(&self.all);
-        all.retain(|_, (_, until)| *until > t);
-        all.insert(digest(&word), (who, ends.min(t + LONGEST)));
+        all.retain(|_, s| s.until > t);
+        all.insert(digest(&word), Session { who, until: ends.min(t + LONGEST), shared });
         word
     }
 
@@ -78,15 +90,19 @@ impl Sessions {
     }
 
     pub fn person(&self, req: &Request) -> Option<Person> {
-        let found = self.word(req, NAME).and_then(|w| lock(&self.all).get(&digest(w)).filter(|(_, until)| *until > now()).map(|(p, _)| p.clone()));
+        let found = self.word(req, NAME).and_then(|word| {
+            let session = lock(&self.all).get(&digest(word)).cloned()?;
+            (session.until > now() && session.shared.as_ref().is_none_or(|b| b.matches(req)))
+                .then_some(session.who)
+        });
         found.or_else(|| self.dev.clone())
     }
 
     /// Who they are in the directory, when that is known only later.
     pub fn placed(&self, req: &Request, place: &Place) {
         let Some(word) = self.word(req, NAME) else { return };
-        if let Some((p, _)) = lock(&self.all).get_mut(&digest(word)) {
-            p.place = place.clone();
+        if let Some(session) = lock(&self.all).get_mut(&digest(word)) {
+            session.who.place = place.clone();
         }
     }
 
@@ -99,7 +115,7 @@ impl Sessions {
     /// As if everyone came in this much earlier.
     #[cfg(test)]
     pub fn age(&self, seconds: u64) {
-        lock(&self.all).values_mut().for_each(|(_, until)| *until = until.saturating_sub(seconds));
+        lock(&self.all).values_mut().for_each(|s| s.until = s.until.saturating_sub(seconds));
     }
 }
 
@@ -111,7 +127,7 @@ mod tests {
     fn nobody_stays_longer_than_allowed() {
         let s = Sessions::default();
         let who = Person { id: "1".into(), name: "Sam".into(), email: String::new(), login: "sam".into(), ..Default::default() };
-        let until = |word: &str| lock(&s.all).get(&digest(word)).map(|(_, until)| *until);
+        let until = |word: &str| lock(&s.all).get(&digest(word)).map(|s| s.until);
         let t = now();
         let over = s.start(who.clone(), t);
         let long = s.start(who.clone(), t + 100 * LONGEST);

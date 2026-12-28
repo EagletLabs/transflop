@@ -1,0 +1,168 @@
+use super::*;
+use crate::{oidc, tests::serve};
+use serde_json::json;
+
+const SECRET: &str = "example-session-key-for-testing-123456";
+
+#[test]
+fn explicit_settings_only() {
+    let bad = |key: &str, secret: &str, aud: &str| {
+        Config::new(key.into(), secret.into(), aud.into()).is_err()
+    };
+    assert!(bad("", SECRET, "portal"));
+    assert!(bad("__Host-transfer", SECRET, "portal"));
+    assert!(bad("example", "short", "portal"));
+    assert!(bad("example", SECRET, "*"));
+    assert!(bad("example", SECRET, "portal,"));
+    assert!(crate::config::read(
+        |key| (key == "TRANSFER_SHARED_SESSION_ENABLED").then(|| "true".into())
+    )
+    .is_err());
+}
+
+#[test]
+fn audience_issuer_subject_and_both_expirations_are_required_to_match() {
+    let c = Config::new("example".into(), SECRET.into(), "portal, files".into()).unwrap();
+    let mut claims =
+        json!({"aud":["portal","other"],"azp":"portal","iss":"issuer","sub":"123","exp":900});
+    assert_eq!(c.expires(&claims, "issuer", Some(500), 300), Some(500));
+    assert_eq!(c.expires(&claims, "issuer", None, 300), Some(900));
+    assert_eq!(c.expires(&claims, "issuer", Some(300), 300), None);
+    for (field, bad) in [
+        ("iss", json!("different")),
+        ("sub", json!("")),
+        ("aud", json!("other")),
+        ("azp", json!("other")),
+        ("azp", Value::Null),
+        ("exp", json!(300)),
+        ("exp", Value::Null),
+        ("nbf", json!(301)),
+        ("iat", json!(400)),
+    ] {
+        let mut wrong = claims.clone();
+        wrong[field] = bad;
+        assert_eq!(c.expires(&wrong, "issuer", None, 300), None, "{field}");
+    }
+    claims.as_object_mut().unwrap().remove("azp");
+    assert_eq!(c.expires(&claims, "issuer", None, 300), None);
+    claims["aud"] = json!("files");
+    assert_eq!(c.expires(&claims, "issuer", None, 300), Some(900));
+}
+
+#[test]
+fn real_router_cookie_starts_a_bound_session_and_cannot_override_token_identity() {
+    // React Router 8 createCookieSessionStorage, synthetic RS256 token and public key.
+    // The signing key was discarded after generating the fixture.
+    let fixture: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
+    let cookie = fixture["cookie"].as_str().unwrap();
+    let original = [
+        ("OIDC_ISSUER", "https://issuer.example"),
+        ("OIDC_CLIENT_ID", "transfer"),
+        ("OIDC_CLIENT_SECRET", "test"),
+        ("PUBLIC_URL", "https://files.example"),
+        ("ADMIN_GROUP", "admins"),
+        ("SHARED_SESSION_COOKIE", "example"),
+        ("SHARED_SESSION_SECRET", SECRET),
+        ("SHARED_SESSION_AUDIENCES", "portal"),
+    ];
+    let disabled = serve(&original);
+    assert!(disabled
+        .app
+        .settings
+        .oidc
+        .as_ref()
+        .unwrap()
+        .shared
+        .is_none());
+    let mut enabled = original.to_vec();
+    enabled.push(("SHARED_SESSION_ENABLED", "true"));
+    let s = serve(&enabled);
+    let agent = oidc::agent(None).unwrap();
+    let keys = Keys::new("https://issuer.example/keys".into());
+    {
+        let mut cached = lock(&keys.cache);
+        cached.keys = fixture["keys"].as_array().unwrap().clone();
+        cached.refresh = now() + 300;
+    }
+    let provider = Provider {
+        agent,
+        keys,
+        sign_in: "https://issuer.example/auth".into(),
+        token: "https://issuer.example/token".into(),
+        names_itself: false,
+    };
+    for server in [&s, &disabled] {
+        *lock(&server.app.sessions.flow.provider) = Some((now() + 300, Ok(provider.clone())));
+    }
+    let visit = |server: &crate::tests::Running, path: &str, cookie: &str| {
+        server.ask(
+            "GET",
+            path,
+            &[("Accept", "text/html"), ("Cookie", cookie)],
+            b"",
+        )
+    };
+    assert_eq!(visit(&disabled, "/", cookie).status, 200);
+    assert!(visit(&disabled, "/sign-in", cookie).header("Location")[0]
+        .starts_with("https://issuer.example/auth?"));
+    for public in ["/ask/example", "/example", "/signed-out"] {
+        assert_eq!(visit(&s, public, cookie).status, 200);
+    }
+    for path in ["/", "/mine", "/admin", "/text", "/settings", "/ask"] {
+        let r = visit(&s, path, cookie);
+        assert!(r.header("Location")[0].starts_with("/sign-in?to="));
+        assert!(r.body.is_empty());
+    }
+    let raw = cookie.strip_prefix("example=").unwrap();
+    let config = s
+        .app
+        .settings
+        .oidc
+        .as_ref()
+        .unwrap()
+        .shared
+        .as_ref()
+        .unwrap();
+    let token = config.open(raw).unwrap().access_token;
+    let sign = |jwt: &str, end: u64| {
+        let p = STANDARD.encode(json!({"access_token":jwt,"jwt_expiration":end}).to_string());
+        let mac = hmac::sign(&config.key, p.as_bytes());
+        format!("example={p}.{}", STANDARD_NO_PAD.encode(mac.as_ref()))
+    };
+    let wrong = token.replacen('.', ".A", 1);
+    for bad in [
+        String::new(),
+        format!("{cookie}x"),
+        format!("{cookie}; {cookie}"),
+        sign(&wrong, now() + 60),
+        sign(&token, now() - 1),
+    ] {
+        let r = visit(&s, "/sign-in", &bad);
+        assert!(r.header("Location")[0].starts_with("https://issuer.example/auth?"));
+        assert!(s.app.people.all().is_empty());
+    }
+    let r = visit(&s, "/sign-in?to=%2Fmine", cookie);
+    assert_eq!(r.header("Location"), ["/mine"]);
+    let local = r.header("Set-Cookie")[0].split(';').next().unwrap();
+    assert!(local.starts_with("__Host-transfer="));
+    let both = format!("{local}; {cookie}");
+    assert_eq!(visit(&s, "/mine", &both).status, 200);
+    let me: Value = s.get_as(&both, "/api/me").json();
+    assert_eq!(me["name"], "Morgan");
+    assert_eq!(me["admin"], true);
+    let updated = format!("{local}; {}", sign(&token, now() + 120));
+    assert_eq!(s.get_as(&updated, "/api/me").status, 200);
+    let changed = format!("{local}; {}", sign(&wrong, now() + 120));
+    assert_eq!(s.get_as(&changed, "/api/me").status, 401);
+    assert_eq!(s.get_as(local, "/api/me").status, 401);
+    assert_eq!(s.get_as(&format!("{both}x"), "/api/me").status, 401);
+    let out = s.post_as(&both, "/api/sign-out", &());
+    let marker = out.header("Set-Cookie")[1].split(';').next().unwrap();
+    assert_eq!(s.get_as(&both, "/api/me").status, 401);
+    let signed_out = format!("{marker}; {cookie}");
+    assert_eq!(
+        visit(&s, "/", &signed_out).header("Location"),
+        ["/signed-out"]
+    );
+    assert_eq!(visit(&s, "/sign-in", &signed_out).header("Location"), ["/"]);
+}

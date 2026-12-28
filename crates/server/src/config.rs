@@ -92,6 +92,8 @@ pub struct Oidc {
     pub login_claim: String,
     /// An e-mail address counts also when the provider doesn't say whether it was checked.
     pub trust_email: bool,
+    pub shared: Option<std::sync::Arc<crate::oidc::shared::Config>>,
+    pub early_login: bool,
 }
 
 /// The mail server, and who it is for.
@@ -240,6 +242,18 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         return Err(format!("TRANSFER_LONGER has {short}, which isn't longer than what TRANSFER_RETENTIONS has ({longest})"));
     }
     let needed = |name: &str, v: Option<String>| v.ok_or_else(|| format!("TRANSFER_{name} is needed with TRANSFER_OIDC_ISSUER"));
+    let shared = if yes("SHARED_SESSION_ENABLED")? {
+        if text("OIDC_ISSUER").is_none() {
+            return Err("TRANSFER_SHARED_SESSION_ENABLED requires TRANSFER_OIDC_ISSUER".into());
+        }
+        Some(crate::oidc::shared::Config::new(
+            text("SHARED_SESSION_COOKIE").unwrap_or_default(),
+            secret("SHARED_SESSION_SECRET")?.unwrap_or_default(),
+            text("SHARED_SESSION_AUDIENCES").unwrap_or_default(),
+        )?)
+    } else {
+        None
+    };
     let oidc = match text("OIDC_ISSUER") {
         Some(issuer) => Some(Oidc {
             issuer,
@@ -249,6 +263,8 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
             ca_file: text("OIDC_CA_FILE").map(Into::into),
             login_claim: text("OIDC_LOGIN_CLAIM").unwrap_or_else(|| "preferred_username".into()),
             trust_email: yes("OIDC_TRUST_EMAIL")?,
+            early_login: yes("OIDC_EARLY_LOGIN")? || shared.is_some(),
+            shared: shared.map(std::sync::Arc::new),
         }),
         None => None,
     };

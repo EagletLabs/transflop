@@ -436,3 +436,20 @@ fn an_address_counts_only_when_the_provider_checked_it() {
         assert_eq!(s.open(&boss, &d.id, "").status, status, "{trust} {checked}");
     }
 }
+
+#[test]
+fn early_browser_login_can_run_without_a_shared_cookie() {
+    let p = provider();
+    let s = p.server_with(&[("OIDC_EARLY_LOGIN", "true")]);
+    let navigate = |path: &str, cookie: &str| s.ask("GET", path, &[("Accept", "text/html"), ("Cookie", cookie)], b"");
+    let start = navigate("/mine", "");
+    assert_eq!(start.header("Location"), ["/sign-in?to=%2Fmine"]);
+    let auth = s.get(start.header("Location")[0]);
+    let (callback, _) = p.visit(auth.header("Location")[0]);
+    let signed = get(&s, &callback, &cookies(&auth));
+    assert_eq!(signed.header("Location"), ["/mine"]);
+    assert_eq!(navigate("/mine", &cookies(&signed)).status, 200);
+    assert_eq!(navigate("/ask/abc", "").status, 200);
+    assert_eq!(navigate("/abc", "").status, 200);
+    assert_eq!(p.exchanges(), 1);
+}

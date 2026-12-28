@@ -2,11 +2,13 @@
 //! `/sign-in` sends the browser there; it comes back to `/oidc-callback` with a code, for which the provider gives
 //! the server an ID token.
 //!
-//! The token's signature is NOT looked at: it comes straight from the provider over TLS, and OpenID Connect Core
+//! Only the ID token from that exchange is trusted directly. Its signature is NOT looked at: it comes straight from the provider over TLS, and OpenID Connect Core
 //! 3.1.3.7 lets that stand in for it. That is why http is only taken on this computer itself, and why a redirect from
 //! the provider to the server is never followed.
 //!
 //! What went wrong is logged in fixed words only: never what the provider or the browser sent.
+
+pub(crate) mod shared;
 
 use crate::config::{Oidc, Settings};
 use crate::http::{header, plain, respond, Answer, App};
@@ -58,6 +60,7 @@ struct Provider {
     agent: ureq::Agent,
     sign_in: String,
     token: String,
+    keys: shared::Keys,
     /// It says it names itself when the browser comes back (RFC 9207).
     names_itself: bool,
 }
@@ -79,7 +82,30 @@ pub fn answer(req: &mut Request, app: &App, path: &str) -> Option<Result<Answer,
     }
     // (Also fine for who isn't signed in any more: they are out, which is what was asked.)
     app.sessions.end(req);
-    Some(Ok(crate::api::json(200, &true).with_header(app.sessions.clear_cookie(req))))
+    let mut response = crate::api::json(200, &true).with_header(app.sessions.clear_cookie(req));
+    if app.settings.oidc.as_ref().is_some_and(|o| o.early_login) {
+        // A direct visit must respect local sign-out even if the parent site is still signed in.
+        response = response.with_header(app.sessions.cookie(req, SIGNED_OUT, "1", crate::sessions::LONGEST));
+    }
+    Some(Ok(response))
+}
+
+const SIGNED_OUT: &str = "transfer-signed-out";
+
+/// Start authentication before loading the canvas. Never intercept public links, API or asset requests.
+pub fn before_page(req: &Request, app: &App, path: &str) -> Option<Answer> {
+    if !app.settings.oidc.as_ref()?.early_login
+        || *req.method() != Method::Get
+        || !matches!(path.trim_end_matches('/'), "" | "/admin" | "/ask" | "/mine" | "/settings" | "/text")
+        || !crate::http::asked(req, "Accept").is_some_and(|v| v.contains("text/html"))
+        || app.sessions.person(req).is_some()
+    {
+        return None;
+    }
+    if app.sessions.word(req, SIGNED_OUT).is_some() {
+        return Some(go("/signed-out"));
+    }
+    Some(go(&format!("/sign-in?to={}", encode(own_path(req.url())))))
 }
 
 /// `/sign-in` and `/oidc-callback`. Gives the request back when it is neither, or when there is no provider.
@@ -116,6 +142,18 @@ fn begin(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request>
             return None;
         }
     };
+    if let Some(shared) = &oidc.shared {
+        if let Some((claims, binding)) = shared.authenticate(&req, oidc, &provider) {
+            match identify(app, oidc, claims) {
+                Ok((who, ends)) => {
+                    let response = signed_in(&req, app, who, ends, to, Some(binding));
+                    respond(req, response);
+                }
+                Err((status, why)) => sorry(req, app, status, why, to, None),
+            }
+            return None;
+        }
+    }
     let (state, nonce, verifier, browser) = (word(52), word(52), word(52), word(52));
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let mut at = provider.sign_in;
@@ -146,17 +184,24 @@ fn back(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request> 
     let clear = app.sessions.cookie(&req, &cookie_of(state), "", 0);
     match done {
         Ok((who, ends)) => {
-            // (A new word each time, and the one before is worth nothing any more.)
-            app.sessions.end(&req);
-            let name = who.name.clone();
-            let word = app.sessions.start(who, ends);
-            app.log.add(&name, Did::SignedIn, "");
-            let cookie = app.sessions.set_cookie(&req, &word);
-            respond(req, go(&to).with_header(cookie).with_header(clear));
+            let response = signed_in(&req, app, who, ends, &to, None);
+            respond(req, response.with_header(clear));
         }
         Err((status, what)) => sorry(req, app, status, what, &to, Some(clear)),
     }
     None
+}
+
+fn signed_in(req: &Request, app: &App, who: Person, ends: u64, to: &str, binding: Option<shared::Binding>) -> Answer {
+    app.sessions.end(req);
+    let name = who.name.clone();
+    let word = app.sessions.start_bound(who, ends, binding);
+    app.log.add(&name, Did::SignedIn, "");
+    let mut response = go(to).with_header(app.sessions.set_cookie(req, &word));
+    if app.settings.oidc.as_ref().is_some_and(|o| o.early_login) && app.sessions.word(req, SIGNED_OUT).is_some() {
+        response = response.with_header(app.sessions.cookie(req, SIGNED_OUT, "", 0));
+    }
+    response
 }
 
 /// Who came back, and until when the provider vouches for them.
@@ -180,7 +225,11 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
     let code = value(asked, "code").filter(|c| !c.is_empty()).ok_or((400, "no code came with it"))?;
     let token = exchange(&provider, oidc, code, &begun.verifier).map_err(|e| (502, e))?;
     let claims = read_token(&token, oidc, &begun.nonce, now()).map_err(|e| (502, e))?;
-    if !flow.told.swap(true, Ordering::Relaxed) {
+    identify(app, oidc, claims)
+}
+
+fn identify(app: &App, oidc: &Oidc, claims: Value) -> Result<(Person, u64), (u16, &'static str)> {
+    if !app.sessions.flow.told.swap(true, Ordering::Relaxed) {
         info!("the provider's claims are: {}", claim_names(&claims));
         if said(&claims, &oidc.login_claim).is_none() {
             warning!("the claim of TRANSFER_OIDC_LOGIN_CLAIM isn't one of them (or has no name in it): the e-mail address is used instead");
@@ -323,7 +372,8 @@ fn discover(oidc: &Oidc) -> Result<Provider, &'static str> {
     if !safe(&sign_in) || !safe(&token) {
         return Err("the provider has an address that isn't https");
     }
-    Ok(Provider { agent, sign_in, token, names_itself: about["authorization_response_iss_parameter_supported"] == true })
+    let keys = shared::Keys::new(text("jwks_uri"));
+    Ok(Provider { agent, sign_in, token, keys, names_itself: about["authorization_response_iss_parameter_supported"] == true })
 }
 
 fn exchange(provider: &Provider, oidc: &Oidc, code: &str, verifier: &str) -> Result<String, &'static str> {
@@ -583,7 +633,7 @@ pub mod tests {
     use serde_json::json;
 
     fn oidc() -> Oidc {
-        Oidc { issuer: "https://idp.example.com".into(), client_id: "transfer".into(), client_secret: "s".into(), public_url: "https://t.example.com".into(), ca_file: None, login_claim: "preferred_username".into(), trust_email: false }
+        Oidc { issuer: "https://idp.example.com".into(), client_id: "transfer".into(), client_secret: "s".into(), public_url: "https://t.example.com".into(), ca_file: None, login_claim: "preferred_username".into(), trust_email: false, shared: None, early_login: false }
     }
 
     fn token(claims: &Value) -> String {

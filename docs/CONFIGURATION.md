@@ -50,6 +50,60 @@ It uses the authorization code flow with PKCE, sends its secret in the form, and
 Someone stays signed in for 12 hours at most, and never longer than the provider's token says. Who is signed in is only in memory:
 after a restart people go by the provider again, which mostly still knows them.
 
+### Sign in before loading the page
+
+Set `TRANSFER_OIDC_EARLY_LOGIN=true` to start OIDC before rendering a protected page.
+This avoids loading the browser app twice on first sign-in. It defaults to `false`.
+Public download links and upload request links still open without a login redirect.
+This works independently of cookie sharing.
+
+### Optional shared sign-in
+
+By default, Transflop ignores other applications’ sessions. A deployment can opt in to
+recognising a signed React Router cookie from a trusted parent domain. This is one-way.
+Transflop never writes the parent cookie, signs other applications in or signs them out.
+Keep normal OIDC configured for first-time visitors and fallback.
+
+Only enable this for applications that share the same identity provider, subject identifiers
+and access policy. Every trusted audience can grant entry to Transflop, including admin
+access through group claims. Check that the provider authorises those tokens for this
+service and supplies the same identity and group claims. Keep environments separate.
+Sharing a signing secret gives each holder the ability to sign cookies for the other apps.
+
+Example settings for a portal with a cookie named `portal_session` and an approved
+access token audience of `portal` follow.
+
+```properties
+TRANSFER_SHARED_SESSION_ENABLED=true
+TRANSFER_SHARED_SESSION_COOKIE=portal_session
+TRANSFER_SHARED_SESSION_SECRET_FILE=/run/secrets/portal-session
+TRANSFER_SHARED_SESSION_AUDIENCES=portal
+```
+
+- The cookie must already reach the Transflop host over HTTPS. Configure its domain
+  and path at the parent app. Use its exact cookie signing secret (at least 32 bytes).
+  The file takes precedence over `TRANSFER_SHARED_SESSION_SECRET`. Keep it separate
+  from both the OIDC client secret and the storage encryption key.
+- List exact, comma-separated `aud` values. Wildcards are rejected. A token with several
+  audiences must include an approved `azp`. When present, `azp` must always be approved.
+- The server verifies the React Router HMAC-SHA256 signature and the enclosed
+  `access_token` independently. It accepts RS256 JWTs with a key ID from the issuer's
+  discovered JWKS. It checks issuer, subject, audience and expiry. It reads identity
+  from the signed JWT and applies normal directory, linking and admin rules.
+- With sharing enabled, early login is automatic. Missing, invalid, expired or
+  unsupported cookies fall back to the standard OIDC flow. Opaque tokens cannot be
+  used for shared sign-in. A directory or profile error still stops sign-in.
+- The local session lasts at most 12 hours and ends at the earlier of the JWT expiry
+  and the cookie's `jwt_expiration`, when supplied. Losing the shared cookie or
+  changing its access token invalidates that local session on the next request.
+  Signing out of Transflop leaves the parent cookie alone. Use the sign-in button to
+  resume. Restart the server after changing the settings.
+
+To test, sign in at the portal, then visit a protected Transflop page in the same browser.
+A valid shared session skips the provider's authorisation page. Check the account and
+permissions. A fresh browser should still go to the provider. Never log cookie values,
+tokens or signing keys.
+
 ## Sending
 
 | Variable | Without it | What it does |
