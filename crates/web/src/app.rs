@@ -857,6 +857,21 @@ pub mod tests {
     }
 
     #[test]
+    fn pinned_language_hides_only_the_language_menu() {
+        let ctx = Context::default();
+        for path in ["/", "/signed-out", "/ask/abc"] {
+            let mut app = page(&ctx, Lang::Fr, path, if path == "/" { Some(me()) } else { None });
+            app.view.words = Rc::new(Words::new(Lang::Fr));
+            Rc::get_mut(&mut app.view.words).unwrap().pinned = true;
+            for width in [390.0, 1280.0] {
+                let text = words_in(&draw(&ctx, &mut app, width));
+                assert!(!text.lines().any(|t| t == "FR" || t == "\u{f0ac}"));
+                assert!(text.contains('\u{f53f}'));
+            }
+        }
+    }
+
+    #[test]
     fn choose_languages_and_themes() {
         let ctx = Context::default();
         let mut app = page(&ctx, Lang::Nl, "/", Some(me()));

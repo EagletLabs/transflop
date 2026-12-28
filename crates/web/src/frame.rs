@@ -187,6 +187,7 @@ fn themes(ui: &mut Ui, v: &View, left: Pos2) {
 
 
 fn languages(ui: &mut Ui, v: &View, left: Pos2) -> Option<Lang> {
+    if v.words.pinned { return None; }
     let now = v.words.lang();
     let rect = Rect::from_min_size(left + vec2(0.0, -20.0), vec2(LANGUAGES, 40.0));
     let r = pressable(ui, rect, v.t("language"), pal().pale, pal().sky);
@@ -359,16 +360,16 @@ fn names(ui: &mut Ui, v: &View, now: &Route, who: &Who) -> Option<Pressed> {
     let need: f32 = all.iter().map(|t| t.wide + 2.0).sum();
     let name = &crate::branding().brand.name;
     let title_width = ui.painter().layout_no_wrap(name.clone(), bold(26.0), pal().name_from).size().x;
+    let language_width = if v.words.pinned { 0.0 } else { LANGUAGES };
     let picker = if crate::branding().custom { 0.0 } else { PICKER };
-    let under = !all.is_empty() && (widgets::narrow(ui) || need + 32.0 + title_width + 16.0 + LANGUAGES + picker > wide);
+    let under = !all.is_empty() && (widgets::narrow(ui) || need + 32.0 + title_width + 16.0 + language_width + picker > wide);
     let high = if under { 100.0 } else { TABS_HIGH };
     let (rect, _) = ui.allocate_exact_size(vec2(page, high), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, pal().card);
     ui.painter().rect_filled(Rect::from_min_max(pos2(rect.min.x, rect.max.y - 1.0), rect.max), 0.0, pal().line);
     let mid = rect.min.y + if under { 31.0 } else { 33.5 };
-    gradient_text(ui, pos2(left, mid), name, 26.0, wide - LANGUAGES - picker - 12.0);
-    // (Always there, also for who only opens a link; its letters end where the page's column does.)
-    let speak = pos2(left + wide - LANGUAGES + 7.0, mid);
+    gradient_text(ui, pos2(left, mid), name, 26.0, wide - language_width - picker - 12.0);
+    let speak = pos2(left + wide - language_width + 7.0, mid);
     if picker > 0.0 {
         themes(ui, v, speak - vec2(picker, 0.0));
     }

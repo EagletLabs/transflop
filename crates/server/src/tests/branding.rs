@@ -138,3 +138,18 @@ fn separate_canvas_pages_get_the_scheduler_from_the_server() {
     assert_eq!(script.header("Content-Type"), ["text/javascript; charset=utf-8"]);
     assert!(String::from_utf8(script.body).unwrap().contains("/api/admin/maintenance"));
 }
+
+#[test]
+fn pin_changes_the_cached_page_and_overrides_a_saved_choice_on_public_links() {
+    let s = serve(&[]);
+    fs::write(s.data.0.join("web/index.html"), include_str!("../../../web/static/index.html")).unwrap();
+    let original = s.get("/");
+    let etag = original.header("ETag")[0];
+    assert!(std::str::from_utf8(&original.body).unwrap().contains(r#"data-pinned-language="""#));
+    let pinned = serve_on(s.data.clone(), &[("PINNED_LANGUAGE", "DE")]);
+    let response = pinned.ask("GET", "/ask/abc", &[("Cookie", "lang=en"), ("If-None-Match", etag)], b"");
+    assert_eq!(response.status, 200);
+    assert_ne!(response.header("ETag"), [etag]);
+    assert!(response.header("Set-Cookie").is_empty());
+    assert!(String::from_utf8(response.body).unwrap().contains(r#"<html lang="de" data-pinned-language="de">"#));
+}

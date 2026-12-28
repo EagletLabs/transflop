@@ -2,6 +2,7 @@
 //! the start: better than running with another than was meant.
 
 use transflop_shared::api::Config;
+use transflop_shared::lang::Lang;
 use transflop_shared::Keep;
 use std::path::PathBuf;
 
@@ -12,6 +13,7 @@ const DAY: u64 = 24 * HOUR;
 pub struct Settings {
     pub data: PathBuf,
     pub web: PathBuf,
+    pub pinned_language: Option<Lang>,
     pub branding_dir: Option<PathBuf>,
     /// What the page is told, as long as no admin changed the limits (`api::config`).
     pub page: Config,
@@ -367,7 +369,12 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
     if link_admin && (!ldap.as_ref().is_some_and(|d| d.join_provider) || text("ADMIN_GROUP").is_none() || oidc.is_none()) {
         return Err("TRANSFER_LDAP_LINK_ADMIN requires OIDC, TRANSFER_LDAP_JOIN_PROVIDER and TRANSFER_ADMIN_GROUP".into());
     }
+    let pinned_language = text("PINNED_LANGUAGE").map(|code| {
+        Lang::ALL.into_iter().find(|lang| lang.code().eq_ignore_ascii_case(&code))
+            .ok_or("TRANSFER_PINNED_LANGUAGE must be nl, en, de, fr or es")
+    }).transpose()?;
     Ok(Settings {
+        pinned_language,
         link_admin,
         data: text("DATA").unwrap_or_else(|| "data".into()).into(),
         branding_dir: text("BRANDING_DIR").map(PathBuf::from),
@@ -405,6 +412,17 @@ mod tests {
 
     fn with(vars: &[(&str, &str)]) -> Result<Settings, String> {
         read(|n| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string()))
+    }
+
+    #[test]
+    fn language_pin_is_optional_and_validated() {
+        for code in ["", "  "] {
+            assert_eq!(with(&[("TRANSFER_PINNED_LANGUAGE", code)]).unwrap().pinned_language, None);
+        }
+        for lang in Lang::ALL {
+            assert_eq!(with(&[("TRANSFER_PINNED_LANGUAGE", &lang.code().to_uppercase())]).unwrap().pinned_language, Some(lang));
+        }
+        assert!(with(&[("TRANSFER_PINNED_LANGUAGE", "xx")]).is_err());
     }
 
     #[test]

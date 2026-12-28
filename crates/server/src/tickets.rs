@@ -141,7 +141,7 @@ pub fn send(req: Request, app: &App, path: &str) -> Option<Request> {
     let Some(ticket) = path.strip_prefix("/t/") else { return Some(req) };
     let Some((g, pack)) = redeemed(&req, app, ticket) else {
         // (The same for one that never was, was used, waited too long or is another browser's.)
-        let said = crate::sessions::language(&req).pick(["Deze download is niet meer beschikbaar. Ga terug en begin hem opnieuw.", "This download is no longer available. Go back and start it again.",
+        let said = crate::sessions::language(&req, app).pick(["Deze download is niet meer beschikbaar. Ga terug en begin hem opnieuw.", "This download is no longer available. Go back and start it again.",
             "Dieser Download ist nicht mehr verfügbar. Gehen Sie zurück und starten Sie ihn erneut.",
             "Ce téléchargement n’est plus disponible. Revenez en arrière et relancez-le.",
             "Esta descarga ya no está disponible. Vuelva atrás e iníciela de nuevo."]);

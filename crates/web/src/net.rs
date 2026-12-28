@@ -109,6 +109,8 @@ mod browser {
         fn js_title(title: &str);
         #[wasm_bindgen(js_namespace = window, js_name = transferLanguage)]
         fn js_language() -> String;
+        #[wasm_bindgen(js_namespace = window, js_name = transferLanguagePinned)]
+        pub fn language_pinned() -> bool;
         #[wasm_bindgen(js_namespace = window, js_name = transferTheme)]
         pub fn theme() -> String;
         #[wasm_bindgen(js_namespace = window, js_name = transferKeepTheme)]
@@ -413,6 +415,7 @@ mod nowhere {
     pub fn language() -> String {
         String::new()
     }
+    pub fn language_pinned() -> bool { false }
     pub fn keep_language(_: &str) {}
     pub fn theme() -> String { String::new() }
     pub fn keep_theme(_: &str) {}

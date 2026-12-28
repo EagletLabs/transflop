@@ -294,6 +294,14 @@ fn a_provider_that_is_not_the_one_that_was_set() {
 }
 
 #[test]
+fn pinned_language_overrides_the_cookie_on_sign_in_errors() {
+    let p = provider();
+    let s = p.server_with(&[("PINNED_LANGUAGE", "FR")]);
+    let response = s.ask("GET", "/oidc-callback?state=x&code=y", &[("Cookie", "lang=en")], b"");
+    assert!(String::from_utf8(response.body).unwrap().contains("Réessayer"));
+}
+
+#[test]
 fn the_servers_own_page_is_dutch_until_switched() {
     let p = provider();
     let s = p.server();

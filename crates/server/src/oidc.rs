@@ -580,7 +580,7 @@ fn go(to: &str) -> Answer {
 /// A small page of its own: the browser is here by itself, without the app around it. It never tries again by itself.
 fn sorry(req: Request, app: &App, status: u16, what: &str, to: &str, cookie: Option<tiny_http::Header>) {
     warning!("a sign-in failed: {what}");
-    let language = crate::sessions::language(&req);
+    let language = crate::sessions::language(&req, app);
     let lang = language.code();
     let (words, again) = language.pick([
         ("Het inloggen is niet gelukt.", "Probeer het opnieuw"),

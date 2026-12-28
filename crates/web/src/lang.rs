@@ -33,6 +33,7 @@ fn files(lang: Lang) -> Files {
 /// way when the language changed.
 pub struct Words {
     now: Cell<Lang>,
+    pub pinned: bool,
     catalogs: [std::cell::OnceCell<HashMap<String, String>>; Lang::ALL.len()],
 }
 
@@ -42,7 +43,7 @@ fn read(files: &[(&str, &str)]) -> HashMap<String, String> {
 
 impl Words {
     pub fn new(now: Lang) -> Words {
-        Words { now: Cell::new(now), catalogs: Default::default() }
+        Words { now: Cell::new(now), pinned: net::language_pinned(), catalogs: Default::default() }
     }
 
     fn catalog(&self, lang: Lang) -> &HashMap<String, String> {

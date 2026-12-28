@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tiny_http::{Header, Request};
 
-pub fn language(req: &Request) -> transflop_shared::lang::Lang {
-    transflop_shared::lang::Lang::of(cookie(req, "lang").unwrap_or_default())
+pub fn language(req: &Request, app: &crate::http::App) -> transflop_shared::lang::Lang {
+    app.settings.pinned_language.unwrap_or_else(|| transflop_shared::lang::Lang::of(cookie(req, "lang").unwrap_or_default()))
 }
 
 /// The longest someone stays signed in.

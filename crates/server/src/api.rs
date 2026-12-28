@@ -446,7 +446,7 @@ fn read_text(req: &mut Request, app: &App) -> Result<Answer, Why> {
 fn me(req: &Request, app: &App) -> Result<Answer, Why> {
     let (who, p) = signed(req, app)?;
     let p = crate::room::settle_one(app, &who.id, crate::store::now()).unwrap_or(p);
-    let p = crate::mail::heard(app, &who.id, p, crate::sessions::language(req));
+    let p = crate::mail::heard(app, &who.id, p, crate::sessions::language(req, app));
     let keeps = config(app).keeps;
     let limits = app.store.limits();
     Ok(json(

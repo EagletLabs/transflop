@@ -29,8 +29,8 @@ fn attachment(name: &str) -> String {
 }
 
 /// As many downloads as are left are on their way to others.
-fn busy(req: &Request) -> Answer {
-    plain(409, crate::sessions::language(req).pick(["De laatste downloads hiervan zijn onderweg naar anderen. Probeer het later nog eens.", "The last downloads of this are on their way to others. Try again later.",
+fn busy(req: &Request, app: &App) -> Answer {
+    plain(409, crate::sessions::language(req, app).pick(["De laatste downloads hiervan zijn onderweg naar anderen. Probeer het later nog eens.", "The last downloads of this are on their way to others. Try again later.",
         "Die letzten Downloads laufen bereits. Versuchen Sie es später erneut.",
         "Les derniers téléchargements sont en cours. Réessayez plus tard.",
         "Las últimas descargas están en curso. Vuelva a intentarlo más tarde."]))
@@ -148,7 +148,7 @@ pub fn one(req: Request, app: &App, g: Getting, f: Sent, way: Way) {
         Ok(both) => both,
         Err(why) => {
             let a = match why {
-                Why::Busy => busy(&req),
+                Why::Busy => busy(&req, app),
                 Why::Gone => plain(404, "not found"),
                 _ => plain(500, "failed"),
             };
@@ -406,7 +406,7 @@ pub fn archive(req: Request, app: &App, g: Getting, how: &Pack) {
         // (A file whose last downloads are on their way to others is left out.)
         note.files.retain(|f| app.store.take(&t, &f.key).map(|one| taken.push(one)).is_ok());
         if note.files.is_empty() {
-            let a = busy(&req);
+            let a = busy(&req, app);
             respond(req, a);
             return;
         }

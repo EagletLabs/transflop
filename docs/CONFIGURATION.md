@@ -15,6 +15,15 @@ The server doesn't start without a key and a way to sign in.
 | `TRANSFER_OIDC_CLIENT_ID` | What this server is called there. |
 | `TRANSFER_OIDC_CLIENT_SECRET` | Its secret. Better in a file: `TRANSFER_OIDC_CLIENT_SECRET_FILE`. |
 
+## Language
+
+Set `TRANSFER_PINNED_LANGUAGE=nl` to display Dutch and hide the language selector on every
+page, including public links. Supported codes are `nl`, `en`, `de`, `fr` and `es` (case-insensitive).
+The setting overrides saved language choices without erasing them. It also applies to
+translated server messages, invitations and user notifications. Leave it empty or unset
+to let each visitor choose a language again. The default is Dutch.
+If you supply a separate web bundle via `TRANSFER_WEB`, rebuild it with the matching web sources.
+
 ## Branding
 
 Set `TRANSFER_BRANDING_DIR` to a directory containing `branding.json` and optional assets.

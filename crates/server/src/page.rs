@@ -29,10 +29,11 @@ fn stamp(path: &Path) -> Option<String> {
 }
 
 /// What marks the page as it is now: another once one of its parts is another.
-fn mark(web: &Path, branding: &str) -> String {
+fn mark(web: &Path, branding: &str, language: &str) -> String {
     let mut all = Sha256::new();
     all.update(branding);
     all.update(MAINTENANCE);
+    all.update(language);
     for name in ["index.html", "start.js", "transflop_web.js", "transflop_web_bg.wasm"] {
         all.update(stamp(&web.join(name)).unwrap_or_default());
         all.update(b"/");
@@ -73,7 +74,8 @@ pub fn send(req: Request, app: &App, path: &str) {
         return;
     };
     let index = name == "index.html";
-    let tag = format!("\"{}\"", if index { mark(&app.settings.web, &brand.stamp) } else { own });
+    let language = app.settings.pinned_language.map_or("", |lang| lang.code());
+    let tag = format!("\"{}\"", if index { mark(&app.settings.web, &brand.stamp, language) } else { own });
     let same = asked(&req, "If-None-Match").is_some_and(|m| m.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
     let dress = |r: Response<Box<dyn std::io::Read + Send>>| {
         let r = r.with_header(header("ETag", &tag)).with_header(header("Cache-Control", "no-cache")).with_header(header("Vary", "Accept-Encoding"));
@@ -85,6 +87,8 @@ pub fn send(req: Request, app: &App, path: &str) {
     }
     if index {
         let html = std::fs::read_to_string(&file).unwrap_or_default()
+            .replace("{initial-language}", app.settings.pinned_language.unwrap_or_default().code())
+            .replace("{pinned-language}", language)
             .replace("</body>", r#"<script type="module" src="/maintenance.js?v=page"></script></body>"#)
             .replace("?v=page", &format!("?v={}", tag.trim_matches('"')))
             .replace("{brand}", &brand.html_name());

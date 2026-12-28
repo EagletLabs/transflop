@@ -4,14 +4,17 @@
 // so a browser that kept an older script never brings the two together.
 const VERSION = new URL(import.meta.url).search;
 
-// The language someone chose here: Dutch without a choice. In a cookie, so the server can read it too.
-window.transferLanguage = () => document.cookie.split("; ").find((c) => c.startsWith("lang="))?.slice(5) || "";
+// Leave the saved choice intact while this installation pins a language.
+const languages = ["nl", "en", "de", "fr", "es"];
+const pinned = document.documentElement.dataset.pinnedLanguage;
+window.transferLanguagePinned = () => languages.includes(pinned);
+window.transferLanguage = () => window.transferLanguagePinned() ? pinned : document.cookie.split("; ").find((c) => c.startsWith("lang="))?.slice(5) || "";
 window.transferKeepLanguage = (code) => {
+  if (window.transferLanguagePinned()) return;
   const secure = location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `lang=${code}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
   document.documentElement.lang = code;
 };
-const languages = ["nl", "en", "de", "fr", "es"];
 const language = () => Math.max(0, languages.indexOf(window.transferLanguage()));
 document.documentElement.lang = languages[language()];
 

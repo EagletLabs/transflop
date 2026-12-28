@@ -349,7 +349,7 @@ fn when(at: u64, language: Lang) -> String {
 /// `POST /api/mail`
 pub fn send(req: &mut Request, app: &App) -> Result<Answer, Why> {
     let (who, _) = signed(req, app)?;
-    let language = crate::sessions::language(req);
+    let language = crate::sessions::language(req, app);
     let m: SendLink = read(req)?;
     let (Some(post), Some(rules)) = (&app.mail.post, app.mail.rules().filter(|r| r.on)) else { return Err(Why::Gone) };
     let note = app.store.owned(&m.id, &who)?.note();
@@ -457,7 +457,7 @@ pub fn tell(app: &App, person: &str, news: News) {
     let Some(p) = app.people.get(person).filter(|p| p.settings.mail != Some(false)) else { return };
     // (Only an address the sign-in provider vouches for is kept.)
     let Some(to) = address(&p.email) else { return };
-    let language = p.language;
+    let language = app.settings.pinned_language.unwrap_or(p.language);
     let pick = |words: [&str; 5]| language.pick(words).to_owned();
     let of = |n: &Note| if n.title.is_empty() {
         pick(["zonder titel", "without a title", "ohne Titel", "sans titre", "sin título"])
@@ -574,7 +574,7 @@ pub fn set(req: &mut Request, app: &App, who: &Person) -> Result<Answer, Why> {
 
 /// Remembers which language someone reads, for the mail they get.
 pub fn heard(app: &App, id: &str, p: Profile, language: Lang) -> Profile {
-    if p.language == language {
+    if app.settings.pinned_language.is_some() || p.language == language {
         return p;
     }
     app.people.change(id, |p| p.language = language).unwrap_or(p)
