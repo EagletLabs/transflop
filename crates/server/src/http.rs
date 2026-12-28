@@ -119,6 +119,13 @@ pub fn plain(status: u16, text: &str) -> Answer {
 }
 
 pub fn respond<R: Read>(req: Request, r: Response<R>) -> bool {
+    if r.status_code().0 >= 500 && !req.url().starts_with("/api/") {
+        crate::mattermost::issue("HTTP", match r.status_code().0 {
+            503 => "Service unavailable or overloaded (503)",
+            502 => "Upstream failure (502)",
+            _ => "Server failed to handle a request (5xx)",
+        });
+    }
     let r = r
         .with_header(header("X-Content-Type-Options", "nosniff"))
         .with_header(header("Referrer-Policy", "no-referrer"))
@@ -182,6 +189,7 @@ pub fn serve() -> Result<(), String> {
         crate::room::settle(&sweeping, crate::store::now());
         sweeping.mail.settle(crate::store::now());
         crate::usage::measure(&sweeping);
+        crate::mattermost::disk(&sweeping.store);
         std::thread::sleep(std::time::Duration::from_secs(60));
     });
     take(&server, &app);
@@ -234,13 +242,14 @@ pub fn take(server: &Server, app: &Arc<App>) {
         let (app, busy) = (app.clone(), busy.clone());
         // (Nothing is answered here: whoever is slow to take an answer, or to send what they said would come, would stop
         // everyone. A thread that can't be started drops the request: it is answered with an error.)
-        let _ = std::thread::Builder::new().name("request".into()).spawn(move || {
+        if std::thread::Builder::new().name("request".into()).spawn(move || {
             // (Also when the server is as busy as it can be.)
             if req.url() == "/healthz" {
                 let _ = req.respond(plain(200, "ok"));
                 return;
             }
             let Some(_place) = Place::take(&busy, app.from(&req)) else {
+                crate::mattermost::issue("HTTP", "Service unavailable or overloaded (503)");
                 respond(req, plain(503, "busy").with_header(header("Retry-After", "5")));
                 return;
             };
@@ -248,7 +257,9 @@ pub fn take(server: &Server, app: &Arc<App>) {
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(req, &app))).is_err() {
                 error!("a request failed inside the server");
             }
-        });
+        }).is_err() {
+            error!("cannot start a request worker");
+        }
     }
 }
 
@@ -274,7 +285,8 @@ fn handle(mut req: Request, app: &App) {
         let status = a.status_code().0;
         // (Never the transfer: who has its address can open it.)
         if status >= 400 && !matches!(status, 401 | 404) {
-            warning!("{} {path} answered {status}", req.method());
+            // api::no already sent the fixed, non-identifying problem category.
+            crate::otel::say(crate::otel::Level::Warning, format!("{} {path} answered {status}", req.method()));
         }
         respond(req, a);
     } else if !matches!(req.method(), Method::Get | Method::Head) {

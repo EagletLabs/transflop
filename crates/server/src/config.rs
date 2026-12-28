@@ -24,6 +24,7 @@ pub struct Settings {
     pub smtp: Option<Smtp>,
     /// Whoever is a member is an admin. None: nobody is.
     pub admin_group: Option<String>,
+    pub link_admin: bool,
     /// For tests and building: everyone is this person (and whether they are an admin). Never together with `oidc`.
     pub dev_user: Option<(String, bool)>,
     /// Where the master key is, and one that came before it.
@@ -343,7 +344,12 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
     if oidc.is_some() && dev_user.is_some() {
         return Err("TRANSFER_DEV_USER is only for tests: it can't be there together with TRANSFER_OIDC_ISSUER".into());
     }
+    let link_admin = yes("LDAP_LINK_ADMIN")?;
+    if link_admin && (!ldap.as_ref().is_some_and(|d| d.join_provider) || text("ADMIN_GROUP").is_none() || oidc.is_none()) {
+        return Err("TRANSFER_LDAP_LINK_ADMIN requires OIDC, TRANSFER_LDAP_JOIN_PROVIDER and TRANSFER_ADMIN_GROUP".into());
+    }
     Ok(Settings {
+        link_admin,
         data: text("DATA").unwrap_or_else(|| "data".into()).into(),
         branding_dir: text("BRANDING_DIR").map(PathBuf::from),
         web: text("WEB").unwrap_or_else(|| "target/web".into()).into(),

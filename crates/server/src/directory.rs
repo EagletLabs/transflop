@@ -129,7 +129,37 @@ struct Entry {
     username: Option<String>,
 }
 
+pub struct Linked {
+    pub place: Place,
+    pub name: Option<String>,
+    pub usernames: Vec<String>,
+    pub admin: bool,
+}
+
 impl Asking<'_> {
+    /// Resolve exactly one AD group, then check direct and nested membership on the
+    /// same filtered set of directory identities used for this verified sign-in.
+    fn admin_member(&mut self, group: &str, email: &str, linked: &[Entry]) -> Result<bool, &'static str> {
+        let filter = format!("(&(objectClass=group)(sAMAccountName={}))", escaped(group));
+        let options = SearchOptions::new().sizelimit(2).timelimit(PATIENCE.as_secs() as i32);
+        let found = self.conn.with_search_options(options).with_timeout(PATIENCE)
+            .search(&self.of.to.base, Scope::Subtree, &filter, vec!["sAMAccountName"]);
+        let ldap3::SearchResult(mut entries, result) = found.map_err(|e| failure(&e))?;
+        if result.rc != 0 || entries.len() != 1 {
+            return Err("expected one directory group matching TRANSFER_ADMIN_GROUP");
+        }
+        let entry = catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(entries.remove(0)))).map_err(|_| "invalid group entry")?;
+        if entry.dn.is_empty() || !entry.attrs.iter().any(|(k, v)| k.eq_ignore_ascii_case("sAMAccountName") && v.len() == 1 && v[0].eq_ignore_ascii_case(group)) {
+            return Err("could not confirm the directory group");
+        }
+        let filter = format!("(&({MAIL}={})(memberOf:1.2.840.113556.1.4.1941:={}))", escaped(email), escaped(&entry.dn));
+        let (members, more) = self.find(&filter, MOST_LINKED)?;
+        if more || members.iter().any(|m| !m.colleague.mail.eq_ignore_ascii_case(email) || !linked.iter().any(|e| e.colleague.id == m.colleague.id)) {
+            return Err("incomplete or inconsistent directory membership");
+        }
+        Ok(!members.is_empty())
+    }
+
     /// Those this finds among who can be chosen, `most` at most; and whether there are more.
     fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Entry>, bool), &'static str> {
         self.find_with_logins(filter, most, false)
@@ -406,10 +436,19 @@ impl Directory {
 
     /// The caller has verified the OIDC email. Only filtered, complete, exact mail matches
     /// can grant recipient rights. Display-only searches never contribute an identifier.
-    pub fn linked(&self, email: &str) -> Result<(Place, Option<String>, Vec<String>), Why> {
-        let entries = self.ask(|a| a.by_mail(email))?;
+    pub fn linked(&self, email: &str, group: Option<&str>) -> Result<Linked, Why> {
+        let (entries, admin) = self.ask(|a| {
+            let entries = a.by_mail(email)?;
+            let admin = group.filter(|_| entries.len() > 1).is_some_and(|g| {
+                a.admin_member(g, email, &entries).unwrap_or_else(|why| {
+                    warning!("linked admin access could not be verified: {why}");
+                    false
+                })
+            });
+            Ok((entries, admin))
+        })?;
         if entries.is_empty() {
-            return Ok((Place::None, None, Vec::new()));
+            return Ok(Linked { place: Place::None, name: None, usernames: Vec::new(), admin: false });
         }
         // by_mail sorted by stable directory id. Prefer a readable name over a UPN
         // or a short login. Ties are independent of sign-in order and LDAP result order.
@@ -426,7 +465,7 @@ impl Directory {
         usernames.sort_by_key(|s| s.to_ascii_lowercase());
         usernames.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         let ids = entries.into_iter().map(|e| e.colleague.id).collect();
-        Ok((Place::Linked(ids), name, usernames))
+        Ok(Linked { place: Place::Linked(ids), name, usernames, admin })
     }
 
     /// The stable directory identity and optional display name from the same lookup.

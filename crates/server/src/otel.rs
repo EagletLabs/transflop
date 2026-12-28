@@ -35,8 +35,18 @@ pub enum Level {
 }
 
 macro_rules! info { ($($t:tt)*) => { crate::otel::say(crate::otel::Level::Info, format!($($t)*)) } }
-macro_rules! warning { ($($t:tt)*) => { crate::otel::say(crate::otel::Level::Warning, format!($($t)*)) } }
-macro_rules! error { ($($t:tt)*) => { crate::otel::say(crate::otel::Level::Error, format!($($t)*)) } }
+macro_rules! warning {
+    ($message:literal $(, $arg:expr)* $(,)?) => {{
+        crate::mattermost::log(module_path!(), $message, false);
+        crate::otel::say(crate::otel::Level::Warning, format!($message $(, $arg)*))
+    }}
+}
+macro_rules! error {
+    ($message:literal $(, $arg:expr)* $(,)?) => {{
+        crate::mattermost::log(module_path!(), $message, true);
+        crate::otel::say(crate::otel::Level::Error, format!($message $(, $arg)*))
+    }}
+}
 
 static LINES: OnceLock<Arc<Lines>> = OnceLock::new();
 
@@ -96,6 +106,7 @@ impl Collector {
         let refused = &said["partialSuccess"]["rejectedLogRecords"];
         let refused = refused.as_u64().or_else(|| refused.as_str()?.parse().ok()).unwrap_or(0);
         if refused > 0 {
+            crate::mattermost::issue("Telemetry", "Collector refused records");
             eprintln!("transflop: the OpenTelemetry collector refused {refused} of {} log records", records.len());
         }
         Ok(())
@@ -109,7 +120,10 @@ struct Trouble(bool);
 impl Trouble {
     fn is(&mut self, what: &str, now: Option<&str>) {
         match now {
-            Some(why) if !self.0 => eprintln!("transflop: {what} can't be sent to the OpenTelemetry collector: {why}"),
+            Some(why) if !self.0 => {
+                crate::mattermost::issue("Telemetry", "Collector unavailable");
+                eprintln!("transflop: {what} can't be sent to the OpenTelemetry collector: {why}");
+            }
             None if self.0 => eprintln!("transflop: {what} can be sent to the OpenTelemetry collector again"),
             _ => {}
         }

@@ -30,6 +30,7 @@ pub fn json<T: Serialize>(status: u16, value: &T) -> Answer {
 }
 
 pub fn no(why: Why) -> Answer {
+    crate::mattermost::blocked(why);
     let status = match why {
         Why::Bad => 400,
         Why::Gone => 404,
@@ -513,6 +514,7 @@ fn longer(req: &mut Request, app: &App) -> Result<Answer, Why> {
     }
     app.store.ask_longer(&t, l.keep, words(&l.reason, MOST_WORDS)?)?;
     app.log.add(&who.name, Did::AskedLonger, &t.note().title);
+    crate::mattermost::request("Longer retention requested");
     crate::mail::ask_admins(app, &who, "een langere bewaartijd");
     yes()
 }

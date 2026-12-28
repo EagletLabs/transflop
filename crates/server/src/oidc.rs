@@ -199,13 +199,12 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
             let mut usernames = Vec::new();
             // A trust override for legacy email delivery must never link accounts.
             if email_verified(&claims) && crate::mail::address(&who.email).is_some() {
-                let (place, mut display, accounts) = d.linked(&who.email).map_err(|_| (503, "directory linking is unavailable"))?;
-                usernames = accounts;
-                if display.is_none() {
-                    display = d.fallback_name(claim);
-                }
-                who.place = place;
-                if let Some(name) = display {
+                let group = app.settings.admin_group.as_deref().filter(|_| app.settings.link_admin && !who.admin);
+                let linked = d.linked(&who.email, group).map_err(|_| (503, "directory linking is unavailable"))?;
+                usernames = linked.usernames;
+                who.place = linked.place;
+                who.admin |= linked.admin;
+                if let Some(name) = linked.name.or_else(|| d.fallback_name(claim)) {
                     who.name = name;
                 }
             }
@@ -461,7 +460,7 @@ fn cookie_of(state: &str) -> String {
 
 /// https, or http on this computer itself. Stricter than a browser, so that the computer judged here is certainly the
 /// one that is asked.
-fn safe(address: &str) -> bool {
+pub(crate) fn safe(address: &str) -> bool {
     if !address.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'#' | b'@')) {
         return false;
     }

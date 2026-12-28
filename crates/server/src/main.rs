@@ -13,6 +13,7 @@ mod hooks;
 mod http;
 mod log;
 mod mail;
+mod mattermost;
 mod oidc;
 mod page;
 mod room;
@@ -36,8 +37,9 @@ fn main() {
             std::process::exit(2);
         }
         None => {
-            if let Err(e) = http::serve() {
+            if let Err(e) = mattermost::begin().and_then(|_| http::serve()) {
                 error!("{e}");
+                mattermost::flush();
                 otel::end();
                 std::process::exit(1);
             }

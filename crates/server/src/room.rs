@@ -143,6 +143,7 @@ pub fn ask(req: &mut Request, app: &App) -> Result<Answer, Why> {
     let note = RoomNote { times: m.times, most, reason: words(&m.reason, MOST_WORDS)?, asked: now(), state: Wish::Waiting };
     app.people.change(&who.id, |p| p.room_asked = Some(note)).map_err(failed)?;
     app.log.add(&who.name, Did::AskedRoom, &format!("most={most}"));
+    crate::mattermost::request(if after.is_none() { "More storage requested" } else { "More storage requested (automatic approval scheduled)" });
     // (What goes by itself needs nobody.)
     if after.is_none() {
         crate::mail::ask_admins(app, &who, "meer opslagruimte");

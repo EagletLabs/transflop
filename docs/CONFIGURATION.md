@@ -66,6 +66,30 @@ after a restart people go by the provider again, which mostly still knows them.
 An admin can change the longest time that needs no asking, and what one person may keep. What they chose is kept with
 the data and goes before these settings from then on.
 
+## Mattermost admin alerts
+
+Optional and independent of SMTP. Create an [incoming webhook](https://docs.mattermost.com/developers/integrate/webhooks/incoming)
+locked to a private admin channel. Store its full URL as a secret. The URL itself authorizes posting.
+Restart after changing the secret. No messages are sent without a configured webhook.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TRANSFER_MATTERMOST_WEBHOOK_FILE` | none | File containing the URL. Takes precedence over `TRANSFER_MATTERMOST_WEBHOOK`. |
+| `TRANSFER_MATTERMOST_WEBHOOK` | none | Secret URL. HTTPS required except for loopback tests. Redirects are disabled. |
+| `TRANSFER_MATTERMOST_CA_CERT` | public roots | Optional PEM trust bundle for a private server. |
+| `TRANSFER_MATTERMOST_DISK_PERCENT` | `90` | Threshold from 1 to 100 for the filesystem holding the data directory. |
+
+- A new storage or retention request generates a post, including scheduled automatic storage approvals.
+- The server checks disk usage at startup and roughly every minute. It posts once at or above the
+  threshold and once on recovery. A restart resets the alert state.
+- Server warnings, errors and blocked operations include a short description and the public hostname.
+  The server omits log arguments, names, filenames, URLs, request reasons and credentials.
+  Repeated problems are suppressed for five minutes. Routine sign-in prompts, missing resources and
+  password prompts are excluded.
+- Delivery runs in a separate worker with a bounded in-memory queue. Temporary network failures, HTTP 429
+  and server errors get up to three attempts. Check stderr for delivery failures. Queue overflow and
+  restarts can lose messages. External monitoring is still needed for outages and process termination.
+
 ## E-mail
 
 "E-mail" on the page always opens someone's own mail program, with a message ready to send. Without `TRANSFER_SMTP_HOST`
@@ -105,6 +129,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
 | `TRANSFER_LDAP_LINKED_NAMES` | none | Optional JSON object mapping verified email addresses to display names. Requires both linking and directory display names. Also accepts the `_FILE` form. |
+| `TRANSFER_LDAP_LINK_ADMIN` | `false` | Share admin access across verified links in Active Directory. Requires OIDC, `TRANSFER_LDAP_JOIN_PROVIDER=true` and `TRANSFER_ADMIN_GROUP`. |
 | `TRANSFER_LDAP_JOIN_PROVIDER` | `false` | [Link logins by verified email](#linking-logins-by-verified-email) within this installation. Requires `email` and `mail` below. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 
@@ -157,7 +182,16 @@ TRANSFER_LDAP_JOIN_ATTRIBUTE=mail
   A change of verified address on a linked login, or replacement of every linked directory ID, blocks automatic relinking.
 - A session can open a transfer for **any** of its currently matched directory IDs. Typing an exact email as a new
   recipient records the matching IDs. Selecting a specific directory entry records that ID. A removed or filtered
-  ID stops matching on the next sign-in. An administrator role belongs only to the current sign-in.
+  ID stops matching on the next sign-in. By default each login requires its own admin group claim.
+- **Optional shared admin access** applies only where all accounts with one verified address belong to
+  the same person. Never enable it for shared mailboxes, user-editable addresses or recycled addresses.
+  With `TRANSFER_LDAP_LINK_ADMIN=true`, a verified link with multiple eligible directory IDs inherits
+  admin access if any of them currently belongs to the configured AD group, directly or through nesting.
+  Use an LDAP filter that excludes disabled users. The configured admin group must identify exactly one
+  group by `sAMAccountName` under the LDAP base and correspond to the same group as the OIDC claim.
+  The bind account must be able to read it. Missing, ambiguous or incomplete membership results grant
+  no inherited access. Direct OIDC group grants still work. Membership is checked at sign-in, never
+  saved in the profile. Existing sessions retain access until sign-out, expiry or server restart.
 - With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`, all linked logins use the same directory name.
   Transflop skips email-style and domain-qualified logins, prefers names with spaces or commas, and
   resolves ties by stable directory ID. If none are available, the configured profile lookups can

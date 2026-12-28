@@ -89,6 +89,12 @@ fn fits(e: &Entry, tag: u8, body: &[u8]) -> bool {
             let Some(v) = value(e, &two[0].1).map(|v| low(&v)) else { return false };
             all(&two[1].1).iter().all(|(t, part)| if *t == 0x80 { v.starts_with(&low(part)) } else { v.contains(&low(part)) })
         }
+        0xa9 => {
+            let rule = all(body);
+            rule.iter().any(|(t, v)| *t == 0x81 && v == b"1.2.840.113556.1.4.1941")
+                && rule.iter().any(|(t, v)| *t == 0x82 && v == b"memberOf")
+                && rule.iter().any(|(t, v)| *t == 0x83 && value(e, b"memberOf").as_ref() == Some(v))
+        }
         0x87 => value(e, body).is_some(),
         _ => false,
     }
@@ -633,17 +639,17 @@ fn account_linking_is_opt_in_and_requires_complete_directory_results() {
     let rows = s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people;
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|p| p.usernames.is_empty()));
-    let (place, _, _) = d.linked("noor@example.com").unwrap();
+    let place = d.linked("noor@example.com", None).unwrap().place;
     assert!(!place.includes("objectguid:ff04"));
-    assert_eq!(d.linked("*@example.com").unwrap().0, Place::None);
+    assert_eq!(d.linked("*@example.com", None).unwrap().place, Place::None);
     {
         let mut people = f.inside.people.lock().unwrap();
         let another = people[0].clone();
         people.extend(vec![another; 35]);
     }
-    assert!(d.linked("noor@example.com").is_err());
+    assert!(d.linked("noor@example.com", None).is_err());
     f.away(true);
-    assert!(d.linked("noor@example.com").is_err());
+    assert!(d.linked("noor@example.com", None).is_err());
 }
 
 #[test]
@@ -668,6 +674,7 @@ fn settings_that_cannot_be() {
         ("LDAP_CA_CERT", "/there/is/no/such"),
         ("LDAP_STARTTLS", "maybe"),
         ("LDAP_USE_DISPLAY_NAME", "maybe"),
+        ("LDAP_LINK_ADMIN", "true"),
         ("LDAP_JOIN_PROVIDER", "maybe"),
         ("LDAP_JOIN_PROVIDER", "true"),
         ("LDAP_DISPLAY_NAME_LOOKUPS", "email"),
@@ -732,4 +739,40 @@ fn local_linked_label_needs_a_verified_directory_link_and_display_opt_in() {
     vars.retain(|(k, _)| *k != "LDAP_USE_DISPLAY_NAME");
     let other = p.server_with(&borrowed(&vars));
     assert_eq!(login(&other, "one", "noor@example.com", true).name, "original");
+}
+
+#[test]
+fn admin_membership_is_checked_for_verified_links_at_each_sign_in() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = linked_directory(&f);
+    let group = vec![("objectClass", "group"), ("sAMAccountName", "transfer-admins")];
+    let member = ("memberOf", "cn=x,dc=x");
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        people.push(group.clone());
+        people[0].push(member);
+        people[3].push(member); // outside the eligible user filter
+    }
+    let check = |s: &Running, sub: &str, mail: &str, verified: bool, admin: bool| {
+        let cookie = come(&p, s, serde_json::json!({"sub":sub,"email":mail,"email_verified":verified,"groups":[]}), "");
+        assert_eq!(s.get_as(&cookie, "/api/me").json::<Me>().admin, admin);
+        assert_eq!(s.post_as(&cookie, "/api/admin/overview", &()).status, if admin { 200 } else { 404 });
+    };
+    let mail = "noor@example.com";
+    check(&p.server_with(&borrowed(&vars)), "noor2", mail, true, false);
+    vars.push(("LDAP_LINK_ADMIN", "true".into()));
+    vars.push(("OIDC_TRUST_EMAIL", "true".into()));
+    let s = p.server_with(&borrowed(&vars));
+    check(&s, "noor2", mail, true, true);
+    check(&s, "noor3", "NOOR@example.com", true, true);
+    check(&s, "else", "else@example.com", true, false);
+    check(&s, "unverified", mail, false, false);
+    f.inside.people.lock().unwrap()[0].pop();
+    check(&s, "noor2", mail, true, false);
+    f.inside.people.lock().unwrap()[1].push(member);
+    check(&s, "noor", mail, true, true);
+    f.inside.people.lock().unwrap().push(group);
+    check(&s, "noor", mail, true, false);
+    let direct = come(&p, &s, serde_json::json!({"sub":"noor","email":mail,"groups":["transfer-admins"]}), "");
+    assert_eq!(s.post_as(&direct, "/api/admin/overview", &()).status, 200);
 }
