@@ -67,3 +67,33 @@ impl Pictures {
         }
     }
 }
+
+/// The default favicon without its background, drawn at the display's resolution.
+pub fn plane(p: &egui::Painter, rect: Rect) {
+    let scale = rect.width() / 106.0;
+    let at = |x: f32, y: f32| rect.center() + egui::vec2(x - 63.0, y - 64.0) * scale;
+    let fold = |points, color| {
+        p.add(egui::Shape::convex_polygon(
+            points,
+            color,
+            egui::Stroke::NONE,
+        ));
+    };
+    let tip = at(113.0, 25.0);
+    let tail = at(46.0, 103.0);
+    let left = at(43.0, 70.0);
+    let right = at(56.0, 77.0);
+    p.circle_filled(
+        at(74.0, 58.0),
+        39.0 * scale,
+        Color32::from_rgb(255, 129, 25),
+    );
+    fold(
+        vec![tail, tip, at(87.0, 75.0)],
+        Color32::from_rgb(9, 37, 103),
+    );
+    fold(vec![tail, left, tip], Color32::from_rgb(114, 156, 250));
+    fold(vec![at(12.0, 60.0), tip, left], Color32::WHITE);
+    fold(vec![right, tip, at(77.0, 103.0)], Color32::WHITE);
+    fold(vec![left, tip, right], Color32::from_rgb(189, 213, 255));
+}

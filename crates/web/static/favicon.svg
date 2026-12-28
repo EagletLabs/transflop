@@ -1,4 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#3b5bdb"/>
-  <path fill="#fff" d="M5 14 27 5l-8 22-4-9 8-9-10 7z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Transflop</title>
+  <rect width="128" height="128" rx="31" fill="#163ff0"/>
+  <circle cx="74" cy="58" r="39" fill="#ff8119"/>
+  <path fill="#092567" d="m43 68 3 35 41-28 25-48Z"/>
+  <path fill="#729cfa" d="m43 68 3 35 13-27 53-49Z"/>
+  <path fill="#fff" d="M12 60 113 25 77 103 56 77 43 70Z"/>
+  <path fill="#bdd5ff" d="m43 70 70-45-57 52Z"/>
 </svg>

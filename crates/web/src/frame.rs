@@ -231,7 +231,11 @@ fn bar(ui: &mut Ui, v: &View, pics: &mut Pictures, who: &Who) -> Option<Pressed>
         pressed = Some(Pressed::Go(Route::Send));
     }
     let rect = Rect::from_center_size(pos2(left + 12.0, mid), vec2(24.0, 24.0));
-    pics.icon(ui, brand.home_icon.as_deref(), false, rect, "\u{f1d8}", pal().on_primary);
+    if crate::branding().custom {
+        pics.icon(ui, brand.home_icon.as_deref(), false, rect, "\u{f1d8}", pal().on_primary);
+    } else {
+        crate::pictures::plane(ui.painter(), rect.expand(2.0));
+    }
     ui.painter().galley(pos2(left + 32.0, mid - title.size().y / 2.0), title, pal().on_primary);
 
     // Keep the launcher visible first, then as many shortcuts as fit.

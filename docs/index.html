@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transflop — Open-source file sharing on your own server</title>
+  <meta name="description" content="Send files, request uploads and share one-time notes with Transflop. Self-host it in one Docker container, with encryption at rest and OpenID Connect.">
+  <link rel="canonical" href="https://edicorai.github.io/transflop/">
+  <link rel="icon" href="images/transflop.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="images/transflop.png">
+  <meta property="og:title" content="Transflop — File sharing on your own terms">
+  <meta property="og:description" content="Open-source file transfers, upload requests and one-time notes on your own server.">
+  <meta property="og:url" content="https://edicorai.github.io/transflop/">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://edicorai.github.io/transflop/images/social.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="files" viewBox="0 0 24 24"><path d="M4 7h6l2 3h10v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6l2 3h7a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M3 14v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="note" viewBox="0 0 24 24"><path d="M21 13V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8l8-8Zm0 0h-6a2 2 0 0 0-2 2v6M7 8h9m-9 4h2"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a class="brand" href="#top"><img src="images/transflop.svg" alt="" width="42" height="42">Transflop</a>
+    <nav aria-label="Main">
+      <a href="#tour">Product tour</a>
+      <a href="#start">Quick start</a>
+      <a href="#docs">Docs</a>
+      <a class="button github" href="https://github.com/edicorAi/transflop">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.79-.25.79-.56v-2.16c-3.23.7-3.91-1.37-3.91-1.37-.52-1.34-1.29-1.7-1.29-1.7-1.06-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.78 2.73 1.27 3.4.97.11-.75.41-1.27.74-1.56-2.58-.29-5.3-1.29-5.3-5.74 0-1.27.46-2.31 1.2-3.13-.12-.29-.52-1.48.12-3.08 0 0 .98-.31 3.19 1.19a11 11 0 0 1 5.81 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.79.12 3.08.75.82 1.2 1.86 1.2 3.13 0 4.46-2.72 5.44-5.31 5.73.42.36.79 1.07.79 2.16v3.18c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg>
+        GitHub <svg aria-hidden="true" class="small"><use href="#external"/></svg>
+      </a>
+    </nav>
+  </header>
+  <main>
+    <section class="wrap hero">
+      <div>
+        <p class="label">Open source · Self-hosted</p>
+        <h1>File sharing on<br><em>your own terms.</em></h1>
+        <p class="intro">Send large files, collect uploads and share one&#8209;time notes. Run Transflop on your own server with a single Docker container.</p>
+        <div class="actions">
+          <a class="button primary" href="#start">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="button outline" href="#tour"><svg aria-hidden="true"><path d="M6 4v16l13-8Z"/></svg> See it in action</a>
+        </div>
+      </div>
+      <img class="flight" src="images/flight.webp" alt="" width="1402" height="1122" fetchpriority="high">
+    </section>
+    <ul class="wrap specs">
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6"/></svg>Encrypted at rest</li>
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>OpenID Connect</li>
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h1m-1 11h1"/></svg>No database required</li>
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20M12 2v19m-5 0h10M5 5l-4 10q4 4 8 0L5 5Zm14 0-4 10q4 4 8 0L19 5ZM1 15h8m6 0h8"/></svg>Apache 2.0</li>
+    </ul>
+
+    <section id="tour">
+      <div class="wrap">
+        <p class="label">Product tour</p>
+        <h2>Three ways to share.</h2>
+        <div class="tour-grid">
+          <div class="choices" role="group" aria-label="Choose a screenshot">
+            <a href="images/send.webp" aria-current="true">
+              <svg aria-hidden="true"><use href="#files"/></svg>
+              <strong>Send files</strong>
+              <span>Drop in files or folders. Choose who can download them, how often and for how long.</span>
+            </a>
+            <a href="images/ask.webp">
+              <svg aria-hidden="true"><use href="#upload"/></svg>
+              <strong>Request uploads</strong>
+              <span>Send someone an upload link. They can drop off files without seeing what others sent.</span>
+            </a>
+            <a href="images/text.webp">
+              <svg aria-hidden="true"><use href="#note"/></svg>
+              <strong>Share a one-time note</strong>
+              <span>Keep sensitive text out of email. The note disappears after the first read.</span>
+            </a>
+          </div>
+          <a class="screen" href="images/send.webp" aria-live="polite">
+            <img src="images/send.webp" alt="Send files — open full screenshot" width="1280" height="848">
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section id="start" class="wrap">
+      <div>
+        <p class="label">Quick start</p>
+        <h2>Try it locally.</h2>
+        <p>Run the command with Docker, then open <a href="http://localhost:8080">localhost:8080 <svg aria-hidden="true" class="small"><use href="#external"/></svg></a> in your browser.</p>
+        <p class="warning"><b>Local demo only.</b> Anyone who can reach it has admin access. Stopping the container removes the demo data.</p>
+      </div>
+      <div class="terminal">
+        <div><span>Terminal</span><button hidden type="button" id="copy-command"><svg aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+        <pre><code>docker run --rm \
+  -p 127.0.0.1:8080:8080 \
+  -e TRANSFER_DEV_USER=sam:admin \
+  ghcr.io/edicorai/transflop:latest</code></pre>
+      </div>
+    </section>
+    <section id="docs" class="wrap">
+      <p class="label">Documentation</p>
+      <h2>Make it yours.</h2>
+      <div class="guides">
+        <a href="https://github.com/edicorAi/transflop/blob/main/README.md#running-it">Deployment <svg aria-hidden="true"><use href="#external"/></svg><span>Set up sign-in, storage and HTTPS.</span></a>
+        <a href="https://github.com/edicorAi/transflop/blob/main/docs/ENCRYPTION.md">Encryption <svg aria-hidden="true"><use href="#external"/></svg><span>See how files and notes are stored.</span></a>
+        <a href="https://github.com/edicorAi/transflop/blob/main/docs/BRANDING.md">Branding <svg aria-hidden="true"><use href="#external"/></svg><span>Add your logo, colors and menu.</span></a>
+        <a href="https://github.com/edicorAi/transflop/blob/main/docs/API.md">API <svg aria-hidden="true"><use href="#external"/></svg><span>Automate transfers with scripts.</span></a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="images/transflop.svg" alt="" width="32" height="32">Transflop</a>
+    <a href="https://github.com/edicorAi/transflop/releases">Releases</a>
+    <a href="https://github.com/edicorAi/transflop/issues">Issues</a>
+    <a href="https://github.com/edicorAi/transflop/blob/main/LICENSE">Apache 2.0</a>
+  </footer>
+</body>
+</html>

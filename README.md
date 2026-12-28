@@ -1,4 +1,10 @@
-# Transflop
+<p align="center"><a href="https://edicorai.github.io/transflop/"><img src="docs/images/transflop.png" width="96" height="96" alt=""></a></p>
+<h1 align="center">Transflop</h1>
+<p align="center">
+  <a href="https://edicorai.github.io/transflop/">Project site</a> ·
+  <a href="https://edicorai.github.io/transflop/#tour">Product tour</a> ·
+  <a href="#trying-it">Quick start</a>
+</p>
 
 Transflop is a self-hosted service for sharing files, sending one-time notes and requesting uploads by link.
 Senders sign in with OpenID Connect. They can choose who can open a link, set an expiry, add a password
@@ -64,6 +70,12 @@ cargo clippy -p transflop-web --target wasm32-unknown-unknown -- -D warnings
 The Dutch, English, German, French and Spanish UI strings live in [crates/web/lang](crates/web/lang).
 Run `docker build -t transflop .` and then `sh ci/try-image.sh transflop` with Docker, curl and bsdtar to test the image locally.
 GitHub Actions runs the Rust checks and container tests on pushes and pull requests.
+
+### Project website
+
+GitHub Pages serves the static site from `docs/` on `main`. Open [index.html](docs/index.html) locally to preview changes.
+The [app icon](crates/web/static/favicon.svg) is also copied to [the site](docs/images/transflop.svg).
+The site bundles [Manrope](docs/fonts/manrope-OFL.txt) and [Source Serif 4](docs/fonts/sourceserif4-OFL.txt) under the SIL Open Font License.
 
 ## License
 
