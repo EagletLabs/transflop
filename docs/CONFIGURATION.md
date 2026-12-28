@@ -79,11 +79,25 @@ Restart after changing the secret. No messages are sent without a configured web
 | `TRANSFER_MATTERMOST_WEBHOOK` | none | Secret URL. HTTPS required except for loopback tests. Redirects are disabled. |
 | `TRANSFER_MATTERMOST_CA_CERT` | public roots | Optional PEM trust bundle for a private server. |
 | `TRANSFER_MATTERMOST_DISK_PERCENT` | `90` | Threshold from 1 to 100 for the filesystem holding the data directory. |
+| `TRANSFER_MATTERMOST_NAME` | `Transflop` | Name shown in alert text. Does not change the app name or the webhook sender. |
+| `TRANSFER_MATTERMOST_ENVIRONMENT` | unset | Label shown in brackets before the name in place of the public hostname. |
+
+Set either label independently. For example, these settings give every alert the prefix **[PROD] Transfer**.
+
+```properties
+TRANSFER_MATTERMOST_NAME=Transfer
+TRANSFER_MATTERMOST_ENVIRONMENT=PROD
+```
+
+Without an environment label, the prefix includes the hostname from `TRANSFER_PUBLIC_URL`, for example
+**Transfer** (files.example.org). The hostname defaults to `local`. Both labels accept up to 64 characters
+using letters, numbers, spaces, dots, underscores or hyphens. Blank values use the defaults.
+Restart the service after changing either setting.
 
 - A new storage or retention request generates a post, including scheduled automatic storage approvals.
 - The server checks disk usage at startup and roughly every minute. It posts once at or above the
   threshold and once on recovery. A restart resets the alert state.
-- Server warnings, errors and blocked operations include a short description and the public hostname.
+- Server warnings, errors and blocked operations include a short description and the same prefix.
   The server omits log arguments, names, filenames, URLs, request reasons and credentials.
   Repeated problems are suppressed for five minutes. Routine sign-in prompts, missing resources and
   password prompts are excluded.

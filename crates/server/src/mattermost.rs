@@ -1,5 +1,5 @@
-//! Optional admin alerts. Only fixed descriptions and disk percentages leave the
-//! server. Never pass log arguments, request data, credentials or URLs to this queue.
+//! Optional admin alerts. Only the configured prefix, fixed descriptions and disk
+//! percentages are sent. Never queue log arguments, request data, credentials or URLs.
 use crate::store::lock;
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex, OnceLock};
@@ -43,8 +43,23 @@ impl Alerts {
         }
         let threshold = read("TRANSFER_MATTERMOST_DISK_PERCENT").map_or(Some(90), |s| s.parse().ok())
             .filter(|n| (1..=100).contains(n)).ok_or("TRANSFER_MATTERMOST_DISK_PERCENT must be 1 through 100")?;
-        let instance = read("TRANSFER_PUBLIC_URL").and_then(|s| url::Url::parse(&s).ok())
-            .and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| "local".into());
+        // Labels go directly into Mattermost Markdown. Keep them short and free of mentions.
+        let label = |key| -> Result<Option<String>, String> {
+            let Some(value) = read(key) else { return Ok(None) };
+            if value.chars().count() > 64 || !value.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c)) {
+                return Err(format!("{key} must be at most 64 characters using letters, numbers, spaces, dots, underscores or hyphens"));
+            }
+            Ok(Some(value))
+        };
+        let name = label("TRANSFER_MATTERMOST_NAME")?.unwrap_or_else(|| "Transflop".into());
+        let prefix = match label("TRANSFER_MATTERMOST_ENVIRONMENT")? {
+            Some(env) => format!("**[{env}] {name}**"),
+            None => {
+                let instance = read("TRANSFER_PUBLIC_URL").and_then(|s| url::Url::parse(&s).ok())
+                    .and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| "local".into());
+                format!("**{name}** ({instance})")
+            }
+        };
         let ca = read("TRANSFER_MATTERMOST_CA_CERT");
         let agent = crate::oidc::agent(ca.as_deref().map(std::path::Path::new))?;
         let (sender, queue) = mpsc::sync_channel(128);
@@ -53,7 +68,7 @@ impl Alerts {
                 match message {
                     Message::Flush(done) => { let _ = done.send(()); }
                     Message::Post(summary) => {
-                        let text = format!("**Transflop** ({instance}) — {summary}");
+                        let text = format!("{prefix} — {summary}");
                         let body = serde_json::json!({ "text": text });
                         for attempt in 0..3 {
                             let retry = match agent.post(&url).send_json(&body) {
@@ -202,6 +217,46 @@ mod tests {
     }
 
     #[test]
+    fn webhook_name_and_environment_can_be_set_independently() {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        for (name, environment, expected) in [
+            ("", " ", "**Transflop** (files.test)"),
+            ("Transfer", "", "**Transfer** (files.test)"),
+            ("", "DEV", "**[DEV] Transflop**"),
+            (" Transfer ", " PROD ", "**[PROD] Transfer**"),
+            ("File Desk", "ACC-2", "**[ACC-2] File Desk**"),
+        ] {
+            let alerts = Alerts::open(|key| match key {
+                "TRANSFER_MATTERMOST_WEBHOOK" => Some(format!("http://{}/hook", server.server_addr())),
+                "TRANSFER_PUBLIC_URL" => Some("https://files.test".into()),
+                "TRANSFER_MATTERMOST_NAME" => Some(name.into()),
+                "TRANSFER_MATTERMOST_ENVIRONMENT" => Some(environment.into()),
+                _ => None,
+            }).unwrap().unwrap();
+            assert!(alerts.send("Test alert".into()));
+            let mut r = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            let body: serde_json::Value = serde_json::from_reader(r.as_reader()).unwrap();
+            r.respond(Response::from_string("ok")).unwrap();
+            assert_eq!(body["text"], format!("{expected} — Test alert"));
+        }
+    }
+
+    #[test]
+    fn rejects_mentions_and_markup_without_echoing_the_label() {
+        for key in ["TRANSFER_MATTERMOST_NAME", "TRANSFER_MATTERMOST_ENVIRONMENT"] {
+            for value in ["@channel", "one\ntwo", "name**", "[link](https://files.test)"] {
+                let result = Alerts::open(|k| match k {
+                    "TRANSFER_MATTERMOST_WEBHOOK" => Some("https://files.test/hook".into()),
+                    _ if k == key => Some(value.into()),
+                    _ => None,
+                });
+                let error = result.err().unwrap();
+                assert!(error.contains(key) && !error.contains(value));
+            }
+        }
+    }
+
+    #[test]
     fn sends_disk_transitions_and_deduplicates_issues_without_following_redirects() {
         let server = Server::http("127.0.0.1:0").unwrap();
         let dir = Scratch::new();
@@ -230,7 +285,7 @@ mod tests {
             let body: serde_json::Value = serde_json::from_reader(r.as_reader()).unwrap();
             assert_eq!(body.as_object().unwrap().len(), 1);
             let text = body["text"].as_str().unwrap();
-            assert!(text.contains("files.test") && text.contains(expected) && !text.contains("private"), "{text}");
+            assert!(text.starts_with("**Transflop** (files.test) — ") && text.contains(expected) && !text.contains("private"), "{text}");
             if expected == "First request" {
                 let to = tiny_http::Header::from_bytes("Location", format!("{target}/redirect")).unwrap();
                 r.respond(Response::empty(307).with_header(to)).unwrap();
