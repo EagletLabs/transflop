@@ -143,7 +143,9 @@ fn begin(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request>
         }
     };
     if let Some(shared) = &oidc.shared {
-        if let Some((claims, binding)) = shared.authenticate(&req, oidc, &provider) {
+        if let Some((claims, binding)) = shared.authenticate(&req, oidc, &provider)
+            .filter(|(claims, _)| shared_claims_sufficient(app, oidc, claims))
+        {
             match identify(app, oidc, claims) {
                 Ok((who, ends)) => {
                     let response = signed_in(&req, app, who, ends, to, Some(binding));
@@ -174,6 +176,21 @@ fn begin(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request>
     let cookie = app.sessions.cookie(&req, &cookie_of(&state), &browser, TAKES);
     respond(req, go(&at).with_header(cookie));
     None
+}
+
+/// A parent may only request "openid profile". Ask for our own scopes before
+/// creating a profile if the token cannot answer our group or directory checks.
+fn shared_claims_sufficient(app: &App, oidc: &Oidc, claims: &Value) -> bool {
+    if app.settings.admin_group.is_some()
+        && !claims["groups"].as_array().is_some_and(|groups| groups.iter().all(Value::is_string))
+    {
+        return false;
+    }
+    let Some(d) = &app.directory else { return true };
+    if d.join_provider() {
+        return verified_mail(claims);
+    }
+    directory_claim(claims, oidc, d.claim()).is_some()
 }
 
 fn back(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request> {
@@ -243,11 +260,10 @@ fn identify(app: &App, oidc: &Oidc, claims: Value) -> Result<(Person, u64), (u16
     // (Whoever isn't in it, or when it can't be asked, comes in as well: only what is for people chosen in it stays shut.)
     if let Some(d) = &app.directory {
         who.directory_names = d.use_display_name();
-        let claim = |key: &str| said(&claims, key).filter(|_| key != "email" || vouched(&claims, oidc));
+        let claim = |key: &str| directory_claim(&claims, oidc, key);
         if d.join_provider() {
             let mut usernames = Vec::new();
-            // A trust override for legacy email delivery must never link accounts.
-            if email_verified(&claims) && crate::mail::address(&who.email).is_some() {
+            if verified_mail(&claims) {
                 let group = app.settings.admin_group.as_deref().filter(|_| app.settings.link_admin && !who.admin);
                 let linked = d.linked(&who.email, group).map_err(|_| (503, "directory linking is unavailable"))?;
                 usernames = linked.usernames;
@@ -465,6 +481,15 @@ fn email_verified(claims: &Value) -> bool {
         Value::String(yes) => yes.eq_ignore_ascii_case("true"),
         _ => false,
     }
+}
+
+fn directory_claim(claims: &Value, oidc: &Oidc, key: &str) -> Option<String> {
+    said(claims, key).filter(|_| key != "email" || vouched(claims, oidc))
+}
+
+/// A trust override for legacy email delivery must never link accounts.
+fn verified_mail(claims: &Value) -> bool {
+    email_verified(claims) && said(claims, "email").is_some_and(|mail| crate::mail::address(&mail).is_some())
 }
 
 fn person(claims: &Value, oidc: &Oidc, admin_group: Option<&str>) -> Option<Person> {

@@ -14,7 +14,10 @@ fn explicit_settings_only() {
     for blank in ["", "  ", "undefined", "null"] {
         assert!(bad("example", blank, "portal"), "{blank:?}");
     }
-    assert!(!bad("example", "short", "portal"), "the parent app chooses the length");
+    assert!(
+        !bad("example", "short", "portal"),
+        "the parent app chooses the length"
+    );
     assert!(bad("example", SECRET, "*"));
     assert!(bad("example", SECRET, "portal,"));
     assert!(crate::config::read(
@@ -52,23 +55,106 @@ fn audience_issuer_subject_and_both_expirations_are_required_to_match() {
     assert_eq!(c.expires(&claims, "issuer", None, 300), Some(900));
 }
 
+const ORIGINAL: [(&str, &str); 8] = [
+    ("OIDC_ISSUER", "https://issuer.example"),
+    ("OIDC_CLIENT_ID", "transfer"),
+    ("OIDC_CLIENT_SECRET", "test"),
+    ("PUBLIC_URL", "https://files.example"),
+    ("ADMIN_GROUP", "admins"),
+    ("SHARED_SESSION_COOKIE", "example"),
+    ("SHARED_SESSION_SECRET", SECRET),
+    ("SHARED_SESSION_AUDIENCES", "portal"),
+];
+
+fn provider(fixture: &Value) -> Provider {
+    let agent = oidc::agent(None).unwrap();
+    let keys = Keys::new("https://issuer.example/keys".into());
+    {
+        let mut cached = lock(&keys.cache);
+        cached.keys = fixture["keys"].as_array().unwrap().clone();
+        cached.refresh = now() + 300;
+    }
+    Provider {
+        agent,
+        keys,
+        sign_in: "https://issuer.example/auth".into(),
+        token: "https://issuer.example/token".into(),
+        names_itself: false,
+    }
+}
+
+fn signed_cookie(config: &Config, jwt: &str, end: u64) -> String {
+    let p = STANDARD.encode(json!({"access_token":jwt,"jwt_expiration":end}).to_string());
+    let mac = hmac::sign(&config.key, p.as_bytes());
+    format!("example={p}.{}", STANDARD_NO_PAD.encode(mac.as_ref()))
+}
+
+#[test]
+fn shared_login_needs_the_claims_used_for_admin_and_directory_linking() {
+    // Additional synthetic RS256 tokens, signed with a discarded test key.
+    let fixture: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
+    let mut vars = ORIGINAL.to_vec();
+    vars.push(("SHARED_SESSION_ENABLED", "true"));
+    let provider = provider(&fixture);
+    let login = |server: &crate::tests::Running, token: &str| {
+        *lock(&server.app.sessions.flow.provider) = Some((now() + 300, Ok(provider.clone())));
+        let config = server
+            .app
+            .settings
+            .oidc
+            .as_ref()
+            .unwrap()
+            .shared
+            .as_ref()
+            .unwrap();
+        let cookie = signed_cookie(config, fixture[token].as_str().unwrap(), now() + 300);
+        let response = server.get_as(&cookie, "/sign-in?to=%2Fmine");
+        (response, cookie)
+    };
+    let fallback = |server: &crate::tests::Running, token: &str| {
+        let (response, _) = login(server, token);
+        let location = response.header("Location")[0];
+        assert!(location.starts_with("https://issuer.example/auth?"));
+        assert!(location.contains("scope=openid%20profile%20email%20groups"));
+        assert!(server.app.people.all().is_empty());
+    };
+    let s = serve(&vars);
+    fallback(&s, "profile_only");
+    // An explicit empty list is a valid answer. It grants no privileges.
+    let (response, parent) = login(&s, "non_member");
+    assert_eq!(response.header("Location"), ["/mine"]);
+    let local = response.header("Set-Cookie")[0].split(';').next().unwrap();
+    let me: Value = s.get_as(&format!("{local}; {parent}"), "/api/me").json();
+    assert_eq!(me["admin"], false);
+
+    vars.retain(|(k, _)| *k != "ADMIN_GROUP");
+    assert_eq!(
+        login(&serve(&vars), "profile_only").0.header("Location"),
+        ["/mine"]
+    );
+    vars.extend([
+        ("LDAP_ADDRESS", "ldap://127.0.0.1:1"),
+        ("LDAP_BASE", "dc=example"),
+        ("LDAP_JOIN_CLAIM", "email"),
+        ("LDAP_JOIN_ATTRIBUTE", "mail"),
+    ]);
+    fallback(&serve(&vars), "profile_only");
+    vars.extend([
+        ("LDAP_JOIN_PROVIDER", "true"),
+        ("OIDC_TRUST_EMAIL", "true"),
+        ("ADMIN_GROUP", "admins"),
+        ("LDAP_LINK_ADMIN", "true"),
+    ]);
+    fallback(&serve(&vars), "no_verification");
+}
+
 #[test]
 fn real_router_cookie_starts_a_bound_session_and_cannot_override_token_identity() {
     // React Router 8 createCookieSessionStorage, synthetic RS256 token and public key.
     // The signing key was discarded after generating the fixture.
     let fixture: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
     let cookie = fixture["cookie"].as_str().unwrap();
-    let original = [
-        ("OIDC_ISSUER", "https://issuer.example"),
-        ("OIDC_CLIENT_ID", "transfer"),
-        ("OIDC_CLIENT_SECRET", "test"),
-        ("PUBLIC_URL", "https://files.example"),
-        ("ADMIN_GROUP", "admins"),
-        ("SHARED_SESSION_COOKIE", "example"),
-        ("SHARED_SESSION_SECRET", SECRET),
-        ("SHARED_SESSION_AUDIENCES", "portal"),
-    ];
-    let disabled = serve(&original);
+    let disabled = serve(&ORIGINAL);
     assert!(disabled
         .app
         .settings
@@ -77,23 +163,10 @@ fn real_router_cookie_starts_a_bound_session_and_cannot_override_token_identity(
         .unwrap()
         .shared
         .is_none());
-    let mut enabled = original.to_vec();
+    let mut enabled = ORIGINAL.to_vec();
     enabled.push(("SHARED_SESSION_ENABLED", "true"));
     let s = serve(&enabled);
-    let agent = oidc::agent(None).unwrap();
-    let keys = Keys::new("https://issuer.example/keys".into());
-    {
-        let mut cached = lock(&keys.cache);
-        cached.keys = fixture["keys"].as_array().unwrap().clone();
-        cached.refresh = now() + 300;
-    }
-    let provider = Provider {
-        agent,
-        keys,
-        sign_in: "https://issuer.example/auth".into(),
-        token: "https://issuer.example/token".into(),
-        names_itself: false,
-    };
+    let provider = provider(&fixture);
     for server in [&s, &disabled] {
         *lock(&server.app.sessions.flow.provider) = Some((now() + 300, Ok(provider.clone())));
     }
@@ -127,11 +200,7 @@ fn real_router_cookie_starts_a_bound_session_and_cannot_override_token_identity(
         .as_ref()
         .unwrap();
     let token = config.open(raw).unwrap().access_token;
-    let sign = |jwt: &str, end: u64| {
-        let p = STANDARD.encode(json!({"access_token":jwt,"jwt_expiration":end}).to_string());
-        let mac = hmac::sign(&config.key, p.as_bytes());
-        format!("example={p}.{}", STANDARD_NO_PAD.encode(mac.as_ref()))
-    };
+    let sign = |jwt: &str, end: u64| signed_cookie(config, jwt, end);
     let wrong = token.replacen('.', ".A", 1);
     for bad in [
         String::new(),

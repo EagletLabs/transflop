@@ -102,14 +102,23 @@ TRANSFER_SHARED_SESSION_AUDIENCES=portal
 - With sharing enabled, early login is automatic. Missing, invalid, expired or
   unsupported cookies fall back to the standard OIDC flow. Opaque tokens cannot be
   used for shared sign-in. A directory or profile error still stops sign-in.
-- The local session lasts at most 12 hours and ends at the earlier of the JWT expiry
+- If the parent requested only `openid profile`, its access token may lack claims
+  that Transflop needs. Before creating a profile, Transflop falls back to its own
+  OIDC flow with `openid profile email groups` in these cases.
+  - With `TRANSFER_ADMIN_GROUP` set, `groups` is missing or is not an array of
+    strings. An empty array is valid and grants no group membership.
+  - With LDAP enabled, the configured join claim is missing or unusable.
+    `TRANSFER_LDAP_JOIN_PROVIDER=true` requires a valid `email` and
+    `email_verified=true`, even with `TRANSFER_OIDC_TRUST_EMAIL=true`.
+  The fallback creates a normal OIDC session independent of the parent cookie.
+- A shared session lasts at most 12 hours and ends at the earlier of the JWT expiry
   and the cookie's `jwt_expiration`, when supplied. Losing the shared cookie or
   changing its access token invalidates that local session on the next request.
   Signing out of Transflop leaves the parent cookie alone. Use the sign-in button to
   resume. Restart the server after changing the settings.
 
 To test, sign in at the portal, then visit a protected Transflop page in the same browser.
-A valid shared session skips the provider's authorisation page. Check the account and
+A shared token with all required claims skips the provider's authorisation page. Check the account and
 permissions. A fresh browser should still go to the provider. Never log cookie values,
 tokens or signing keys.
 
