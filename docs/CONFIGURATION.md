@@ -104,6 +104,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | Display name in recipient searches. For Active Directory use `displayName`. |
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
+| `TRANSFER_LDAP_LINKED_NAMES` | none | Optional JSON object mapping verified email addresses to display names. Requires both linking and directory display names. Also accepts the `_FILE` form. |
 | `TRANSFER_LDAP_JOIN_PROVIDER` | `false` | [Link logins by verified email](#linking-logins-by-verified-email) within this installation. Requires `email` and `mail` below. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 
@@ -157,8 +158,14 @@ TRANSFER_LDAP_JOIN_ATTRIBUTE=mail
 - A session can open a transfer for **any** of its currently matched directory IDs. Typing an exact email as a new
   recipient records the matching IDs. Selecting a specific directory entry records that ID. A removed or filtered
   ID stops matching on the next sign-in. An administrator role belongs only to the current sign-in.
-- With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`, the shared directory name is used when the readable names agree.
-  If they differ, the configured display-only lookups can resolve the current login. Otherwise the OIDC name remains.
+- With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`, all linked logins use the same directory name.
+  Transflop skips email-style and domain-qualified logins, prefers names with spaces or commas, and
+  resolves ties by stable directory ID. If none are available, the configured profile lookups can
+  supply a name. An email-style login cannot replace an existing readable name on a linked profile.
+- For an exact label, set `TRANSFER_LDAP_LINKED_NAMES={"alex@example.org":"Rivera, A"}` in a private
+  configuration file. This is display-only, applies after a fresh verified link, and grants no access.
+  Admins see the shared label on previously linked storage rows and transfer owners. Each original
+  storage row keeps its own key and usage. Historical audit records are unchanged.
 - Turning linking off returns to per-subject sign-ins. It does not redistribute transfers created under the primary
   profile. Back up the data before enabling linking. Older server versions may discard link metadata when saving profiles.
 

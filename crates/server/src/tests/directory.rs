@@ -571,6 +571,14 @@ fn old_transfers_keep_their_keys_and_link_only_after_each_login() {
     assert_eq!(s.mine(&third).len(), 2);
     assert_eq!(super::downloads::download(&s, &third, &one.id, &a[0]), b"one");
     assert_eq!(super::downloads::download(&s, &third, &two.id, &b[0]), b"two");
+    let admin = s.sign_in(Person { admin: true, ..person("kim") });
+    let rows = s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people;
+    let linked: Vec<_> = rows.iter().filter(|row| row.email == "noor@example.com").collect();
+    assert_eq!(linked.len(), 2);
+    assert!(linked.iter().all(|row| row.name == "Noor Bakker"));
+    let held = s.post_as(&admin, "/api/admin/transfers", &()).json::<Vec<Held>>();
+    assert_eq!(held.len(), 2);
+    assert!(held.iter().all(|t| t.owner == "Noor Bakker"));
     let other_environment = p.server_with(&borrowed(&vars));
     let separate = come(&p, &other_environment, serde_json::json!({"sub":"noor3","email":"noor@example.com"}), "");
     assert!(other_environment.mine(&separate).is_empty());
@@ -636,4 +644,56 @@ fn settings_that_cannot_be() {
     }
     let bare = of(&[("LDAP_ADDRESS", "ldap://ad.example.com"), ("LDAP_STARTTLS", "false")]).unwrap_err();
     assert!(bare.contains("STARTTLS"), "{bare}");
+}
+
+#[test]
+fn linked_display_name_is_independent_of_login_and_admin_role() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let vars = linked_directory(&f);
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        people[0][2].1 = "noor@corp";
+        people[1][2].1 = "Bakker, N";
+        people[4][3].1 = "noor3";
+    }
+    let s = p.server_with(&borrowed(&vars));
+    let login = |sub: &str, admin: bool| {
+        let groups = if admin { vec!["transfer-admins"] } else { vec![] };
+        come(&p, &s, serde_json::json!({"sub":sub,"name":format!("{sub}@corp"),"email":"noor@example.com","groups":groups}), "")
+    };
+    let first = login("noor", false);
+    let me = |cookie: &str| s.get_as(cookie, "/api/me").json::<Me>();
+    assert_eq!(me(&first).name, "Bakker, N");
+    let admin = login("noor2", true);
+    let last = login("noor3", false);
+    assert!(me(&admin).admin && !me(&last).admin && !me(&first).admin);
+    for cookie in [&admin, &last, &first] {
+        assert_eq!(me(cookie).name, "Bakker, N");
+    }
+    assert_eq!(s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people[0].name, "Bakker, N");
+    assert_eq!(s.post_as(&last, "/api/admin/overview", &()).why(), Why::Gone);
+    // Temporary loss of useful display attributes must not undo the linked label.
+    for entry in f.inside.people.lock().unwrap().iter_mut() {
+        entry.retain(|(attr, _)| *attr != "displayName");
+    }
+    assert_eq!(me(&login("noor", false)).name, "Bakker, N");
+}
+
+#[test]
+fn local_linked_label_needs_a_verified_directory_link_and_display_opt_in() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = linked_directory(&f);
+    vars.push(("LDAP_LINKED_NAMES", r#"{"NOOR@example.com":"Bakker, N","other@example.com":"Unmatched"}"#.into()));
+    let login = |s: &Running, sub: &str, email: &str, verified: bool| {
+        let cookie = come(&p, s, serde_json::json!({"sub":sub,"name":"original","email":email,"email_verified":verified}), "");
+        s.get_as(&cookie, "/api/me").json::<Me>()
+    };
+    let s = p.server_with(&borrowed(&vars));
+    assert_eq!(login(&s, "one", "noor@example.com", true).name, "Bakker, N");
+    assert_eq!(login(&s, "two", "Noor@example.com", true).name, "Bakker, N");
+    assert_eq!(login(&s, "three", "noor@example.com", false).name, "original");
+    assert_eq!(login(&s, "four", "other@example.com", true).name, "original");
+    vars.retain(|(k, _)| *k != "LDAP_USE_DISPLAY_NAME");
+    let other = p.server_with(&borrowed(&vars));
+    assert_eq!(login(&other, "one", "noor@example.com", true).name, "original");
 }

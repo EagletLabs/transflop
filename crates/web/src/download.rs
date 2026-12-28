@@ -102,7 +102,7 @@ impl Gate {
         let Some(no) = self.no else { return false };
         let (title, words, way) = closed(no);
         let words = match words {
-            Some("screens.notYouMore") => v.words.with("screens.notYouMore", &[v.me.as_ref().map_or("", |m| if m.email.is_empty() { &m.name } else { &m.email })]),
+            Some("screens.notYouMore") => v.words.with("screens.notYouMore", &[v.me.as_ref().map_or("", |m| if m.name.is_empty() { &m.email } else { &m.name })]),
             Some(key) => v.t(key).to_string(),
             None => v.said(no).to_string(),
         };
@@ -980,7 +980,7 @@ mod tests {
             })
         };
         let other = said(Why::NotForYou, Lang::Nl);
-        assert!(other.contains("Dit is niet voor u bestemd") && other.contains("sam.deboer@example.nl"));
+        assert!(other.contains("Dit is niet voor u bestemd") && other.contains("Sam de Boer") && !other.contains("sam.deboer@example.nl"));
         assert!(said(Why::SignIn, Lang::En).contains("Sign in to open this"));
         assert!(said(Why::Gone, Lang::Nl).contains("Deze link werkt niet of niet meer"));
         assert!(said(Why::Failed, Lang::En).contains("Try again"));

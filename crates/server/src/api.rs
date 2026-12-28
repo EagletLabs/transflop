@@ -188,12 +188,15 @@ fn decided(app: &App, what: What, t: Terms, was: Option<&Note>) -> Result<Decide
 
 /// Who is signed in, with what is kept about them (made when this is the first time they are seen).
 pub fn signed(req: &Request, app: &App) -> Result<(Person, Profile), Why> {
-    let who = app.sessions.person(req).ok_or(Why::SignIn)?;
+    let mut who = app.sessions.person(req).ok_or(Why::SignIn)?;
     // A previous session must not overwrite profile details from a more recent sign-in.
     let profile = app.people.get(&who.id).map_or_else(|| app.people.came(&who), Ok).map_err(|e| {
         error!("a profile couldn't be written: {}", e.kind());
         Why::Failed
     })?;
+    if who.directory_names && matches!(who.place, Place::Linked(_)) {
+        who.name.clone_from(&profile.name);
+    }
     Ok((who, profile))
 }
 

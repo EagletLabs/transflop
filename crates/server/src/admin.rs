@@ -26,7 +26,10 @@ pub fn answer(req: &mut Request, app: &App, path: &str) -> Option<Result<Answer,
         "maintenance" => crate::maintenance::admin(req, app, &who),
         "overview" => overview(app),
         "unread" => Ok(json(200, &Unread { damaged: app.store.unread as u32, old: app.store.old() as u32 })),
-        "transfers" => Ok(json(200, &there(app).iter().map(|n| held(app, n)).collect::<Vec<_>>())),
+        "transfers" => {
+            let names = admin_names(app);
+            Ok(json(200, &there(app).iter().map(|n| held(&names, n)).collect::<Vec<_>>()))
+        }
         "decide" => decide(req, app, &who),
         "decide-room" => crate::room::decide(req, app, &who),
         "room" => crate::room::set(req, app, &who),
@@ -42,8 +45,13 @@ fn yes() -> Result<Answer, Why> {
     Ok(json(200, &true))
 }
 
-fn owner(app: &App, n: &Note) -> String {
-    app.people.get(&n.owner).map(|p| p.name).unwrap_or_default()
+fn admin_names(app: &App) -> HashMap<String, String> {
+    let linked_names = app.directory.as_ref().is_some_and(|d| d.join_provider() && d.use_display_name());
+    app.people.admin_names(linked_names)
+}
+
+fn owner(names: &HashMap<String, String>, n: &Note) -> String {
+    names.get(&n.owner).cloned().unwrap_or_default()
 }
 
 /// Everything but what had its time and only waits to be removed.
@@ -57,13 +65,13 @@ fn called(n: &Note) -> String {
     if n.title.is_empty() { first() } else { n.title.clone() }
 }
 
-fn held(app: &App, n: &Note) -> Held {
+fn held(names: &HashMap<String, String>, n: &Note) -> Held {
     Held {
         // (Never the id itself: whoever has that can open it.)
         id: folder(&n.id),
         what: n.what,
         title: called(n),
-        owner: owner(app, n),
+        owner: owner(names, n),
         files: (n.files.len() + n.coming.len()) as u32,
         size: n.size(),
         created: n.created,
@@ -81,6 +89,7 @@ fn overview(app: &App) -> Result<Answer, Why> {
         warning!("the disk doesn't say how large it is: {}", e.kind());
         Why::Failed
     })?;
+    let names = admin_names(app);
     let known: HashMap<String, Profile> = app.people.all().into_iter().collect();
     // (Also who has nothing there now: an admin can give them more room.)
     let mut people: HashMap<&str, (u32, u64)> = known.keys().map(|id| (id.as_str(), (0, 0))).collect();
@@ -92,7 +101,7 @@ fn overview(app: &App) -> Result<Answer, Why> {
         let p = known.get(id);
         PersonUse {
             id: id.into(),
-            name: p.map(|p| p.name.clone()).unwrap_or_default(),
+            name: names.get(id).cloned().unwrap_or_default(),
             email: p.map(|p| p.email.clone()).unwrap_or_default(),
             transfers,
             used,
@@ -104,7 +113,7 @@ fn overview(app: &App) -> Result<Answer, Why> {
     people.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.name.cmp(&b.name)));
     let wished = |n: Note| {
         let w = n.wish.as_ref()?;
-        Some(Wished { id: folder(&n.id), title: called(&n), owner: owner(app, &n), size: n.size(), expires: n.expires, keep: w.keep, reason: w.reason.clone() })
+        Some(Wished { id: folder(&n.id), title: called(&n), owner: owner(&names, &n), size: n.size(), expires: n.expires, keep: w.keep, reason: w.reason.clone() })
     };
     Ok(json(
         200,
@@ -116,7 +125,12 @@ fn overview(app: &App) -> Result<Answer, Why> {
             going: all.iter().filter(|n| n.finished && n.expires <= t + DAY).fold(0, |sum, n| sum.saturating_add(n.size())),
             days: app.usage.days(used, t),
             wishes: app.store.wishes().into_iter().filter_map(wished).collect(),
-            rooms: crate::room::waiting(app),
+            rooms: crate::room::waiting(app).into_iter().map(|mut room| {
+                if let Some(name) = names.get(&room.id) {
+                    room.name.clone_from(name);
+                }
+                room
+            }).collect(),
             people,
             limits,
             mail: app.mail.rules(),

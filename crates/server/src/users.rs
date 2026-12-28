@@ -179,6 +179,12 @@ impl People {
             links.subjects.push(subject);
         }
         links.directory_ids.clone_from(ids);
+        // A fallback to a login must not erase a readable name from a previous verified sign-in.
+        if who.directory_names && who.name.contains('@') {
+            if let Some(p) = all.get(&id).filter(|p| p.links.is_some() && !p.name.is_empty() && !p.name.contains('@')) {
+                who.name.clone_from(&p.name);
+            }
+        }
         who.other_owners = links.subjects.iter().filter(|v| **v != id && all.contains_key(*v)).cloned().collect();
         who.id = id;
         self.record(&mut all, who, Some(links)).map(|_| ())
@@ -219,6 +225,24 @@ impl People {
 
     pub fn all(&self) -> Vec<(String, Profile)> {
         lock(&self.all).iter().map(|(id, p)| (id.clone(), p.clone())).collect()
+    }
+
+    /// Legacy storage rows keep their own owner, key and quota. Only explicitly
+    /// linked subjects share a display label. Never group profiles by saved email.
+    pub fn admin_names(&self, linked_names: bool) -> HashMap<String, String> {
+        let all = lock(&self.all);
+        let mut names: HashMap<_, _> = all.iter().map(|(id, p)| (id.clone(), p.name.clone())).collect();
+        if linked_names {
+            for primary in all.values() {
+                let Some(link) = &primary.links else { continue };
+                for id in &link.subjects {
+                    if let Some(name) = names.get_mut(id) {
+                        name.clone_from(&primary.name);
+                    }
+                }
+            }
+        }
+        names
     }
 
     /// Changes a profile, one at a time, and keeps it.

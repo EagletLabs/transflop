@@ -827,6 +827,7 @@ pub mod tests {
             let mut app = page(&ctx, Lang::En, path, who);
             words_in(&draw(&ctx, &mut app, 1400.0))
         };
+        assert!(seen("/settings", Some(me())).contains("Signed in as Sam de Boer."));
         let admin = seen("/", Some(me()));
         assert!(admin.contains("My transfers") && admin.contains("Admin") && admin.contains("Sam de Boer"));
         let other = seen("/", Some(Me { admin: false, ..me() }));

@@ -157,7 +157,7 @@ impl Screen for Settings {
         if s.saving == 0 {
             s.chosen = me.settings.clone();
         }
-        headed(ui, v.t("mySettings"), &v.words.with("signedInAs", &[if me.email.is_empty() { &me.name } else { &me.email }]));
+        headed(ui, v.t("mySettings"), &v.words.with("signedInAs", &[if me.name.is_empty() { &me.email } else { &me.name }]));
         ui.add_space(16.0);
         let before = s.chosen.clone();
         sheet(ui, |ui| {

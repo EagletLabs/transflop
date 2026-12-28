@@ -394,8 +394,17 @@ impl Directory {
         if entries.is_empty() {
             return Ok((Place::None, None));
         }
-        let mut names = entries.iter().filter(|e| e.has_name).map(|e| &e.colleague.name);
-        let name = names.next().filter(|n| self.use_display_name() && names.all(|other| other == *n)).cloned();
+        // by_mail sorted by stable directory id. Prefer a readable name over a UPN
+        // or a short login. Ties are independent of sign-in order and LDAP result order.
+        let name = if self.use_display_name() {
+            self.to.linked_names.get(&email.to_ascii_lowercase()).cloned().or_else(|| {
+                entries.iter().filter(|e| e.has_name).map(|e| &e.colleague.name)
+                    .filter(|name| !name.contains('@') && !name.contains('\\'))
+                    .min_by_key(|name| !name.contains([',', ' '])).cloned()
+            })
+        } else {
+            None
+        };
         let ids = entries.into_iter().map(|e| e.colleague.id).collect();
         Ok((Place::Linked(ids), name))
     }

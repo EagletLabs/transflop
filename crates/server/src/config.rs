@@ -57,6 +57,8 @@ pub struct Ldap {
     pub use_display_name: bool,
     /// Optional claim-to-attribute pairs for display only, in order.
     pub display_name_lookups: Vec<(String, String)>,
+    /// Local display labels for verified, linked accounts. Never used to identify a recipient.
+    pub linked_names: std::collections::HashMap<String, String>,
     /// Someone who signs in is who has the value of this claim in this attribute.
     pub join_provider: bool,
     pub join_claim: String,
@@ -299,7 +301,21 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
                 _ => return Err("TRANSFER_LDAP_BIND_DN and TRANSFER_LDAP_BIND_PASSWORD go together".into()),
             };
             let or = |name: &str, usual: &str| text(name).unwrap_or_else(|| usual.into());
+            let mut linked_names = std::collections::HashMap::new();
+            if let Some(raw) = secret("LDAP_LINKED_NAMES")? {
+                let invalid = "TRANSFER_LDAP_LINKED_NAMES expects a JSON object mapping unique email addresses to display names";
+                let names: std::collections::HashMap<String, String> = serde_json::from_str(&raw).map_err(|_| invalid)?;
+                for (email, name) in names {
+                    let email = email.trim().to_ascii_lowercase();
+                    let name = name.trim();
+                    if crate::mail::address(&email).is_none() || name.is_empty() || name.chars().count() > 200
+                        || !name.chars().all(crate::store::seen) || linked_names.insert(email, name.to_owned()).is_some() {
+                        return Err(invalid.into());
+                    }
+                }
+            }
             Some(Ldap {
+                linked_names,
                 address,
                 starttls: text("LDAP_STARTTLS").is_none() || yes("LDAP_STARTTLS")?,
                 ca_file: text("LDAP_CA_CERT").map(Into::into),
