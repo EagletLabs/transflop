@@ -125,6 +125,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_BASE` | | Where people are: `OU=People,DC=example,DC=com`. |
 | `TRANSFER_LDAP_FILTER` | `(objectClass=person)` | Who of them can be chosen. For Active Directory, without accounts that are switched off: `(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))`. |
 | `TRANSFER_LDAP_ID_ATTRIBUTE` | `entryUUID` | What never changes and is never used again. Active Directory: `objectGUID`. **Changing it later shuts out everyone who was chosen before.** |
+| `TRANSFER_LDAP_AD_SEARCH` | `false` | Use prefix searches in the Active Directory recipient picker. Useful for large domains where searching inside display names times out. |
 | `TRANSFER_LDAP_NAME_ATTRIBUTE` | `cn` | Display name in recipient searches. For Active Directory use `displayName`. |
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
@@ -135,7 +136,15 @@ that person can. Without it names are typed, and compared with what the sign-in 
 
 The names are those of Fileflop, with `TRANSFER_` in front, except that its filter has a `{name}` in it and this one hasn't.
 
-- At the start the server looks someone up, and logs whether that worked. It starts either way.
+- The startup check finds one entry and looks it up again by ID. It does not test the speed of a name search.
+- With `TRANSFER_LDAP_AD_SEARCH=true`, type the beginning of a display name, surname, given name,
+  account name (`sAMAccountName`), email address or UPN. Two name parts can be in either order.
+  For example, try `Bak`, `Noor Bak` or `Bakker, N`. A fragment from the middle of a name
+  may no longer match. The existing base and eligibility filter still apply.
+  The server asks AD to spend at most ten seconds searching and allows twelve seconds for a response.
+  A partial result from an AD time limit shows as an incomplete list. Refine the query to narrow it.
+  Selecting a recipient still requires an exact directory ID check when sending. Sign-in, account
+  linking, admin checks and exact lookups retain their original time limits and matching rules.
 - What is kept is the directory's id of someone. Another name or address changes nothing, and whoever gets their old one
   can't open it.
 - By default the sign-in provider supplies the display name. With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`,

@@ -58,6 +58,30 @@ fn escaped(value: &str) -> String {
     out
 }
 
+/// Active Directory can use prefixes instead of scanning for arbitrary substrings.
+/// Keep this separate from exact lookups used for identity or authorization.
+fn ad_suggestions(attribute: &str, text: &str) -> Option<String> {
+    let words: Vec<_> = text.split([' ', ',']).filter(|s| !s.is_empty()).map(escaped).collect();
+    let first = words.first()?;
+    if text.contains('@') {
+        let address = escaped(text);
+        return Some(format!("(|(mail={address}*)(userPrincipalName={address}*))"));
+    }
+    let name = words.join(" ");
+    let mut fields = format!("({attribute}={name}*)(sn={name}*)(givenName={name}*)");
+    if words.len() == 1 {
+        fields += &format!("(sAMAccountName={name}*)(mail={name}*)(userPrincipalName={name}*)");
+    } else {
+        // Match both name orders, including display names formatted as "Surname, Initials".
+        let rest = words[1..].join(" ");
+        let last = words.last()?;
+        let preceding = words[..words.len() - 1].join(" ");
+        fields += &format!("({attribute}={rest}, {first}*)({attribute}={preceding}, {last}*)");
+        fields += &format!("(&(givenName={first}*)(sn={rest}*))(&(sn={preceding}*)(givenName={last}*))");
+    }
+    Some(format!("(|{fields})"))
+}
+
 fn is_attribute(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -136,6 +160,12 @@ pub struct Linked {
     pub admin: bool,
 }
 
+enum Lookup {
+    Standard,
+    Linked,
+    AdSuggestions,
+}
+
 impl Asking<'_> {
     /// Resolve exactly one AD group, then check direct and nested membership on the
     /// same filtered set of directory identities used for this verified sign-in.
@@ -162,27 +192,32 @@ impl Asking<'_> {
 
     /// Those this finds among who can be chosen, `most` at most; and whether there are more.
     fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Entry>, bool), &'static str> {
-        self.find_with_logins(filter, most, false)
+        self.lookup(filter, most, Lookup::Standard)
     }
 
-    fn find_with_logins(&mut self, filter: &str, most: usize, logins: bool) -> Result<(Vec<Entry>, bool), &'static str> {
+    fn lookup(&mut self, filter: &str, most: usize, kind: Lookup) -> Result<(Vec<Entry>, bool), &'static str> {
         let to = &self.of.to;
         let filter = format!("(&{}{filter})", to.filter);
-        let options = SearchOptions::new().sizelimit(most as i32 + 1).timelimit(PATIENCE.as_secs() as i32);
+        // Give the server time to return a time-limit result before the client gives up.
+        let suggestions = matches!(kind, Lookup::AdSuggestions);
+        let (limit, timeout) = if suggestions { (10, Duration::from_secs(12)) } else { (PATIENCE.as_secs() as i32, PATIENCE) };
+        let options = SearchOptions::new().sizelimit(most as i32 + 1).timelimit(limit);
         let mut attributes = vec![to.id_attribute.as_str(), &to.name_attribute, &to.join_attribute, MAIL, DEPARTMENT];
-        if logins {
+        if matches!(kind, Lookup::Linked) {
             attributes.extend(["sAMAccountName", "userPrincipalName", "uid"]);
         }
-        let found = self.conn.with_search_options(options).with_timeout(PATIENCE).search(&to.base, Scope::Subtree, &filter, attributes);
+        let found = self.conn.with_search_options(options).with_timeout(timeout).search(&to.base, Scope::Subtree, &filter, attributes);
         let ldap3::SearchResult(entries, result) = found.map_err(|e| failure(&e))?;
         // (4: there are more than were asked for. 3: it took too long; what came may not be all.)
         match result.rc {
             0 | 4 => {}
+            // Only suggestions may show partial results. A selection is rechecked by ID.
+            3 if suggestions && !entries.is_empty() => {}
             3 => return Err("a search takes too long"),
             32 => return Err("TRANSFER_LDAP_BASE isn't in it"),
             _ => return Err("it refuses to search"),
         }
-        let more = result.rc == 4 || entries.len() > most;
+        let more = result.rc != 0 || entries.len() > most;
         // (The library panics on an answer that is no answer.)
         let count = entries.len();
         let mut people: Vec<Entry> = entries.into_iter().filter_map(|raw| catch_unwind(AssertUnwindSafe(|| SearchEntry::construct(raw))).ok()).filter_map(|e| self.of.colleague(&e)).collect();
@@ -194,7 +229,7 @@ impl Asking<'_> {
 
     fn by_mail(&mut self, email: &str) -> Result<Vec<Entry>, &'static str> {
         let filter = format!("({MAIL}={})", escaped(email));
-        let (mut entries, more) = self.find_with_logins(&filter, MOST_LINKED, true)?;
+        let (mut entries, more) = self.lookup(&filter, MOST_LINKED, Lookup::Linked)?;
         if more || entries.iter().any(|e| !e.colleague.mail.eq_ignore_ascii_case(email)) {
             return Err("incomplete or inconsistent directory results for email linking");
         }
@@ -402,12 +437,18 @@ impl Directory {
                 return Err(Why::TooManyTries);
             }
         }
-        // (Every word of a name, in any order: "bakker noor" is there as "Noor Bakker" or "Bakker, Noor".)
-        let name: String = text.split([' ', ',']).filter(|w| !w.is_empty()).map(|w| format!("({}=*{}*)", self.to.name_attribute, escaped(w))).collect();
-        let whole = escaped(text);
-        let others: String = [MAIL, &self.to.join_attribute].iter().chain(&LOGINS).map(|a| format!("({a}={whole}*)")).collect();
-        let name = if name.is_empty() { name } else { format!("(&{name})") };
-        let (entries, more) = self.ask(|a| a.find(&format!("(|{name}{others})"), MOST_SHOWN))?;
+        let (filter, kind) = if self.to.ad_search {
+            let Some(filter) = ad_suggestions(&self.to.name_attribute, text) else { return Ok(Colleagues::default()) };
+            (filter, Lookup::AdSuggestions)
+        } else {
+            // (Every word of a name, in any order: "bakker noor" is there as "Noor Bakker" or "Bakker, Noor".)
+            let name: String = text.split([' ', ',']).filter(|w| !w.is_empty()).map(|w| format!("({}=*{}*)", self.to.name_attribute, escaped(w))).collect();
+            let whole = escaped(text);
+            let others: String = [MAIL, &self.to.join_attribute].iter().chain(&LOGINS).map(|a| format!("({a}={whole}*)")).collect();
+            let name = if name.is_empty() { name } else { format!("(&{name})") };
+            (format!("(|{name}{others})"), Lookup::Standard)
+        };
+        let (entries, more) = self.ask(|a| a.lookup(&filter, MOST_SHOWN, kind))?;
         let mut people: Vec<_> = entries.into_iter().map(|e| e.colleague).collect();
         people.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mail.to_lowercase()));
         Ok(Colleagues { people, more })

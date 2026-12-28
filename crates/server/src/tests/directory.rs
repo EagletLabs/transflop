@@ -16,6 +16,9 @@ struct Inside {
     binds: AtomicU32,
     bare: AtomicU32,
     searches: AtomicU32,
+    // Simulate a directory that times out on unindexed substring scans.
+    reject_scans: std::sync::atomic::AtomicBool,
+    time_limit: std::sync::atomic::AtomicBool,
     /// It closes every connection at once.
     away: Mutex<bool>,
 }
@@ -74,6 +77,17 @@ fn value(e: &Entry, name: &[u8]) -> Option<Vec<u8>> {
     Some(if *k == "objectGUID" { unhex(v) } else { v.as_bytes().to_vec() })
 }
 
+fn scans(tag: u8, body: &[u8]) -> bool {
+    match tag {
+        0xa0..=0xa2 => all(body).iter().any(|(t, b)| scans(*t, b)),
+        0xa4 => {
+            let pair = all(body);
+            pair[0].1 == b"uid" || all(&pair[1].1)[0].0 != 0x80
+        }
+        _ => false,
+    }
+}
+
 fn fits(e: &Entry, tag: u8, body: &[u8]) -> bool {
     let low = |v: &[u8]| String::from_utf8_lossy(v).to_lowercase();
     match tag {
@@ -128,13 +142,17 @@ fn talk<S: Read + Write>(mut s: S, of: &Inside, tls: Tls, safe: bool) -> std::io
                 of.searches.fetch_add(1, Ordering::SeqCst);
                 let q = all(body);
                 let most = q[3].1.iter().fold(0, |n, b| n << 8 | *b as usize);
+                if of.reject_scans.load(Ordering::SeqCst) && scans(q[6].0, &q[6].1) {
+                    say(0x65, done(3))?;
+                    continue;
+                }
                 let people = of.people.lock().unwrap().clone();
                 let found: Vec<_> = people.iter().filter(|e| bound && fits(e, q[6].0, &q[6].1)).collect();
                 for e in found.iter().take(most) {
                     let one = |(k, _): &(&str, &str)| put(0x30, &[put(4, k.as_bytes()), put(0x31, &put(4, &value(e, k.as_bytes()).unwrap()))].concat());
                     say(0x64, [put(4, b"cn=x,dc=x"), put(0x30, &e.iter().map(one).collect::<Vec<_>>().concat())].concat())?;
                 }
-                say(0x65, done(if !bound { 50 } else if found.len() > most { 4 } else { 0 }))?;
+                say(0x65, done(if !bound { 50 } else if of.time_limit.load(Ordering::SeqCst) { 3 } else if found.len() > most { 4 } else { 0 }))?;
             }
             _ => return Ok(None),
         }
@@ -674,6 +692,7 @@ fn settings_that_cannot_be() {
         ("LDAP_CA_CERT", "/there/is/no/such"),
         ("LDAP_STARTTLS", "maybe"),
         ("LDAP_USE_DISPLAY_NAME", "maybe"),
+        ("LDAP_AD_SEARCH", "maybe"),
         ("LDAP_LINK_ADMIN", "true"),
         ("LDAP_JOIN_PROVIDER", "maybe"),
         ("LDAP_JOIN_PROVIDER", "true"),
@@ -775,4 +794,38 @@ fn admin_membership_is_checked_for_verified_links_at_each_sign_in() {
     check(&s, "noor", mail, true, false);
     let direct = come(&p, &s, serde_json::json!({"sub":"noor","email":mail,"groups":["transfer-admins"]}), "");
     assert_eq!(s.post_as(&direct, "/api/admin/overview", &()).status, 200);
+}
+
+#[test]
+fn ad_suggestions_use_prefixes_and_keep_identity_checks_strict() {
+    let f = directory(Tls::None, "localhost");
+    f.inside.reject_scans.store(true, Ordering::SeqCst);
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        people[0].extend([("givenName", "Noor"), ("sn", "Bakker")]);
+        people[1][2].1 = "Bakker, N";
+        people[2].extend([("givenName", "Sam"), ("sn", "De Boer")]);
+    }
+    let mut vars = f.vars();
+    let default = serve(&borrowed(&vars));
+    let login = default.sign_in(person("alex"));
+    let query = Search { text: "Bakker".into() };
+    assert_eq!(default.post_as(&login, "/api/people", &query).why(), Why::NoDirectory);
+    vars.push(("LDAP_AD_SEARCH", "true".into()));
+    let s = serve(&borrowed(&vars));
+    let login = s.sign_in(person("alex"));
+    for (text, n) in [("Bakker", 2), ("Bakker, N", 2), ("Noor Bak", 1), ("Bakker Noor", 1), ("noor@exa", 1),
+                      ("noor2@cor", 1), ("bakkern", 1), ("de boer sam", 1), ("sam de bo", 1), ("noorpool", 0),
+                      ("akk", 0), (",,,", 0), ("***", 0), ("x)(objectClass=*", 0)] {
+        assert_eq!(found(&s, &login, text).len(), n, "{text}");
+    }
+    f.inside.time_limit.store(true, Ordering::SeqCst);
+    let partial = s.post_as(&login, "/api/people", &query).json::<Colleagues>();
+    assert!(partial.more && partial.people.len() == 2);
+    assert_eq!(s.post_as(&login, "/api/people", &Search { text: "nobody".into() }).why(), Why::NoDirectory);
+    assert!(s.app.directory.as_ref().unwrap().linked("noor@example.com", None).is_err());
+    let selected = vec![Whom::Known(partial.people[0].clone())];
+    assert_eq!(sent(&s, &login, selected.clone()).err(), Some(Why::NoDirectory));
+    f.inside.time_limit.store(false, Ordering::SeqCst);
+    assert!(sent(&s, &login, selected).is_ok());
 }
