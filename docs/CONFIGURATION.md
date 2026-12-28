@@ -90,7 +90,7 @@ TRANSFER_SHARED_SESSION_AUDIENCES=portal
 ```
 
 - The cookie must already reach the Transflop host over HTTPS. Configure its domain
-  and path at the parent app. Use its exact cookie signing secret (at least 32 bytes).
+  and path at the parent app. Use its exact cookie signing secret, of any length.
   The file takes precedence over `TRANSFER_SHARED_SESSION_SECRET`. Keep it separate
   from both the OIDC client secret and the storage encryption key.
 - List exact, comma-separated `aud` values. Wildcards are rejected. A token with several

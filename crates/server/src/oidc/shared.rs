@@ -36,8 +36,10 @@ impl Config {
         {
             return Err("TRANSFER_SHARED_SESSION_COOKIE must be a distinct cookie name".into());
         }
-        if secret.len() < 32 {
-            return Err("TRANSFER_SHARED_SESSION_SECRET must contain at least 32 bytes".into());
+        // The parent app chose this secret, so any length is taken. Only blanks are refused,
+        // and what an unset variable turns into: anyone could guess those.
+        if matches!(secret.trim(), "" | "undefined" | "null") {
+            return Err("TRANSFER_SHARED_SESSION_SECRET is needed: the parent app's cookie signing secret".into());
         }
         let audiences: Vec<_> = audiences.split(',').map(|s| s.trim().to_owned()).collect();
         if audiences

@@ -11,7 +11,10 @@ fn explicit_settings_only() {
     };
     assert!(bad("", SECRET, "portal"));
     assert!(bad("__Host-transfer", SECRET, "portal"));
-    assert!(bad("example", "short", "portal"));
+    for blank in ["", "  ", "undefined", "null"] {
+        assert!(bad("example", blank, "portal"), "{blank:?}");
+    }
+    assert!(!bad("example", "short", "portal"), "the parent app chooses the length");
     assert!(bad("example", SECRET, "*"));
     assert!(bad("example", SECRET, "portal,"));
     assert!(crate::config::read(
