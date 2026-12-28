@@ -549,6 +549,33 @@ fn three_logins_share_a_verified_email_and_each_eligible_directory_recipient() {
 }
 
 #[test]
+fn usernames_are_short_unique_filtered_and_refreshed() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let vars = linked_directory(&f);
+    let s = p.server_with(&borrowed(&vars));
+    {
+        let mut entries = f.inside.people.lock().unwrap();
+        entries[0][5].1 = r"ORG\alex";
+        entries[1].retain(|(k, _)| *k != "sAMAccountName");
+        entries[1][4].1 = "second@example.com";
+        entries[3].push(("sAMAccountName", "filtered"));
+        entries[4][5].1 = "ALEX";
+    }
+    let admin = s.sign_in(Person { admin: true, ..person("kim") });
+    let names = || {
+        let cookie = come(&p, &s, serde_json::json!({"sub":"one","email":"noor@example.com"}), "");
+        assert_eq!(s.post_as(&cookie, "/api/admin/overview", &()).why(), Why::Gone);
+        assert!(s.get_as(&cookie, "/api/me").json::<serde_json::Value>().get("usernames").is_none());
+        let rows = s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people;
+        assert_eq!(rows.len(), 1);
+        rows.into_iter().next().unwrap().usernames
+    };
+    assert_eq!(names(), ["alex", "second"]);
+    f.inside.people.lock().unwrap().remove(1);
+    assert_eq!(names(), ["alex"]);
+}
+
+#[test]
 fn old_transfers_keep_their_keys_and_link_only_after_each_login() {
     let (p, f) = (provider(), directory(Tls::None, "localhost"));
     let vars = linked_directory(&f);
@@ -574,8 +601,13 @@ fn old_transfers_keep_their_keys_and_link_only_after_each_login() {
     let admin = s.sign_in(Person { admin: true, ..person("kim") });
     let rows = s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people;
     let linked: Vec<_> = rows.iter().filter(|row| row.email == "noor@example.com").collect();
-    assert_eq!(linked.len(), 2);
-    assert!(linked.iter().all(|row| row.name == "Noor Bakker"));
+    assert_eq!(linked.len(), 1);
+    let row = linked[0];
+    assert_eq!(row.name, "Noor Bakker");
+    assert_eq!(row.usernames, ["bakkern", "noor2", "noor3"]);
+    assert_eq!((row.transfers, row.used, row.legacy_used), (2, 6, 3));
+    assert_eq!(row.id, s.app.store.get(&one.id).unwrap().note().owner);
+    assert_ne!(row.id, s.app.store.get(&two.id).unwrap().note().owner);
     let held = s.post_as(&admin, "/api/admin/transfers", &()).json::<Vec<Held>>();
     assert_eq!(held.len(), 2);
     assert!(held.iter().all(|t| t.owner == "Noor Bakker"));
@@ -597,7 +629,11 @@ fn account_linking_is_opt_in_and_requires_complete_directory_results() {
     assert!(s.mine(&second).is_empty());
     assert_eq!(s.app.people.all().len(), 2);
     let d = linked.app.directory.as_ref().unwrap();
-    let (place, _) = d.linked("noor@example.com").unwrap();
+    let admin = s.sign_in(Person { admin: true, ..person("kim") });
+    let rows = s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|p| p.usernames.is_empty()));
+    let (place, _, _) = d.linked("noor@example.com").unwrap();
     assert!(!place.includes("objectguid:ff04"));
     assert_eq!(d.linked("*@example.com").unwrap().0, Place::None);
     {

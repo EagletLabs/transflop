@@ -132,6 +132,11 @@ finds no unique identity. The field is for display and can change at the next si
 
 ## For admins
 
+In the overview, `people` contains one row per verified linked profile group. Its `id` is the primary
+profile used to edit the quota. `usernames` lists the short directory logins. `transfers` and `used`
+include transfers on earlier linked profiles. Subtract `legacy_used` from `used` to compare against
+the primary quota. Older servers omit both new fields.
+
 They see names, sizes and dates, never what is in a file or a text.
 
 | Route | Takes | Gives |

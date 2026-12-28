@@ -91,15 +91,40 @@ fn overview(app: &App) -> Result<Answer, Why> {
     })?;
     let names = admin_names(app);
     let known: HashMap<String, Profile> = app.people.all().into_iter().collect();
-    // (Also who has nothing there now: an admin can give them more room.)
-    let mut people: HashMap<&str, (u32, u64)> = known.keys().map(|id| (id.as_str(), (0, 0))).collect();
-    for n in &all {
-        let one = people.entry(&n.owner).or_default();
-        *one = (one.0 + u32::from(n.finished), one.1.saturating_add(n.size()));
+    // Group only subjects already linked by verified email. A stored address on
+    // its own is insufficient, and disabling linking restores individual rows.
+    let linking = app.directory.as_ref().is_some_and(|d| d.join_provider());
+    let mut primary = HashMap::new();
+    if linking {
+        for (id, p) in &known {
+            if let Some((subjects, _)) = p.admin_links() {
+                for subject in subjects {
+                    primary.insert(subject.as_str(), id.as_str());
+                }
+            }
+        }
     }
-    let person = |(id, (transfers, used)): (&str, (u32, u64))| {
+    let mut people = HashMap::new();
+    for id in known.keys() {
+        let owner = primary.get(id.as_str()).copied().unwrap_or(id);
+        people.entry(owner).or_insert((0u32, 0u64, 0u64));
+    }
+    for n in &all {
+        let owner = primary.get(n.owner.as_str()).copied().unwrap_or(&n.owner);
+        let (count, used, legacy) = people.entry(owner).or_default();
+        *count += u32::from(n.finished);
+        *used = used.saturating_add(n.size());
+        if owner != n.owner {
+            *legacy = legacy.saturating_add(n.size());
+        }
+    }
+    let person = |(id, (transfers, used, legacy_used)): (&str, (u32, u64, u64))| {
         let p = known.get(id);
+        let usernames = p.filter(|_| linking).and_then(Profile::admin_links)
+            .map(|(_, names)| names.to_vec()).unwrap_or_default();
         PersonUse {
+            usernames,
+            legacy_used,
             id: id.into(),
             name: names.get(id).cloned().unwrap_or_default(),
             email: p.map(|p| p.email.clone()).unwrap_or_default(),

@@ -58,6 +58,9 @@ struct Links {
     subjects: Vec<String>,
     /// Last confirmed directory ids. Used to detect reassignment, never to grant access.
     directory_ids: Vec<String>,
+    /// Admin-only labels from the latest verified directory lookup.
+    #[serde(default)]
+    usernames: Vec<String>,
 }
 
 use transflop_shared::lang::Lang;
@@ -96,6 +99,12 @@ pub struct Profile {
     pub room_refused: bool,
     #[serde(default, alias = "english", deserialize_with = "profile_language")]
     pub language: Lang,
+}
+
+impl Profile {
+    pub fn admin_links(&self) -> Option<(&[String], &[String])> {
+        self.links.as_ref().map(|link| (link.subjects.as_slice(), link.usernames.as_slice()))
+    }
 }
 
 pub struct People {
@@ -137,7 +146,7 @@ impl People {
 
     /// Enrol an OIDC subject only after a fresh verified match. Serialize simultaneous
     /// first sign-ins so only one profile becomes the primary for an address.
-    pub fn join(&self, who: &mut Person, issuer: &str) -> std::io::Result<()> {
+    pub fn join(&self, who: &mut Person, issuer: &str, usernames: Vec<String>) -> std::io::Result<()> {
         let mut all = lock(&self.all);
         let subject = who.id.clone();
         let key = crate::store::digest(&format!("{} {}", issuer, who.email.to_ascii_lowercase()));
@@ -173,12 +182,13 @@ impl People {
                 }
                 (id, links)
             }
-            None => (subject.clone(), Links { key, subjects: vec![], directory_ids: vec![] }),
+            None => (subject.clone(), Links { key, subjects: vec![], directory_ids: vec![], usernames: vec![] }),
         };
         if !links.subjects.contains(&subject) {
             links.subjects.push(subject);
         }
         links.directory_ids.clone_from(ids);
+        links.usernames = usernames;
         // A fallback to a login must not erase a readable name from a previous verified sign-in.
         if who.directory_names && who.name.contains('@') {
             if let Some(p) = all.get(&id).filter(|p| p.links.is_some() && !p.name.is_empty() && !p.name.contains('@')) {
@@ -271,25 +281,26 @@ mod tests {
         };
         let a = people.came(&login("a")).unwrap();
         let b = people.came(&login("b")).unwrap();
-        people.join(&mut login("a"), "issuer").unwrap();
-        people.join(&mut login("b"), "issuer").unwrap();
+        people.join(&mut login("a"), "issuer", vec!["noor".into()]).unwrap();
+        people.join(&mut login("b"), "issuer", vec!["noor".into()]).unwrap();
         let people = People::open(&s.0, keys).unwrap();
+        assert_eq!(people.get("a").unwrap().admin_links().unwrap().1, ["noor"]);
         let mut third = login("c");
-        people.join(&mut third, "issuer").unwrap();
+        people.join(&mut third, "issuer", vec!["noor".into()]).unwrap();
         assert_eq!((third.id.as_str(), third.other_owners), ("a", vec!["b".to_string()]));
         assert!(people.get("a").unwrap().key == a.key && people.get("b").unwrap().key == b.key);
         assert!(people.get("c").is_none());
         let mut separate = login("other");
-        people.join(&mut separate, "another issuer").unwrap();
+        people.join(&mut separate, "another issuer", vec![]).unwrap();
         assert_eq!(separate.id, "other");
         let mut reassigned = login("new");
         reassigned.place = Place::Linked(vec!["new-guid".into()]);
-        assert!(people.join(&mut reassigned, "issuer").is_err());
+        assert!(people.join(&mut reassigned, "issuer", vec!["noor".into()]).is_err());
         let mut removed = login("b");
         removed.place = Place::None;
-        assert!(people.join(&mut removed, "issuer").is_err());
+        assert!(people.join(&mut removed, "issuer", vec!["noor".into()]).is_err());
         removed.email.clear();
-        assert!(people.join(&mut removed, "issuer").is_err());
+        assert!(people.join(&mut removed, "issuer", vec!["noor".into()]).is_err());
         assert_eq!(people.all().len(), 3);
     }
 

@@ -791,8 +791,9 @@ impl Admin {
                     let wide = wide_of(ui, &size, font(FINE));
                     columns(ui, 12.0, &[Col::Part(1.0), Col::Wide(wide)], |ui, n| if n == 0 { cut(ui, or(&p.name, v.t("admin.unknown")), bold(FINE), pal().ink) } else { drop(text(ui, &size, font(FINE), pal().ink)) });
                     ui.add_space(6.0);
+                    let current = p.used.saturating_sub(p.legacy_used);
                     let of = p.most.unwrap_or(o.disk).max(1);
-                    bar(ui, p.used as f32 / of as f32, p.most.is_some() && p.used as f64 >= of as f64 * 0.9);
+                    bar(ui, current as f32 / of as f32, p.most.is_some() && current as f64 >= of as f64 * 0.9);
                 });
             }
         });
@@ -803,7 +804,13 @@ impl Admin {
         sheet(ui, |ui| {
             sheet_head(ui, v.t("admin.people"), "", |ui| finder(ui, Field::new("find a person").hint(v.t("admin.findPerson")), &mut s.find_person));
             let find = s.find_person.to_lowercase();
-            let fits: Vec<&PersonUse> = o.people.iter().filter(|p| Some(format!("{} {}", p.name, p.email).to_lowercase()).is_some_and(|all| find.split_whitespace().all(|w| all.contains(w)))).collect();
+            let fits: Vec<&PersonUse> = o.people.iter().filter(|p| {
+                if find.is_empty() {
+                    return true;
+                }
+                let all = format!("{} {} {}", p.name, p.email, p.usernames.join(" ")).to_lowercase();
+                find.split_whitespace().all(|w| all.contains(w))
+            }).collect();
             if fits.is_empty() {
                 return nothing(ui, v.t("admin.nothingFound"));
             }
@@ -812,7 +819,13 @@ impl Admin {
             let button = Col::Wide(wide_of(ui, v.t("admin.setRoom"), font(FINE)) + 24.0);
             for p in shown {
                 let name = |ui: &mut Ui| {
-                    cut(ui, or(&p.name, v.t("admin.unknown")), bold(FINE), pal().ink);
+                    let title = or(&p.name, v.t("admin.unknown"));
+                    if p.usernames.is_empty() {
+                        cut(ui, title, bold(FINE), pal().ink);
+                    } else {
+                        let accounts = format!("  ·  {}", p.usernames.join(", "));
+                        rich(ui, &[(title, bold(FINE), pal().ink), (&accounts, font(FINE), pal().soft)]);
+                    }
                     if !p.email.is_empty() && p.email != p.name {
                         cut(ui, &p.email, font(FINE), pal().soft);
                     }
@@ -820,10 +833,14 @@ impl Admin {
                 let room = |ui: &mut Ui| {
                     let most = p.most.map_or(v.t("admin.noLimit").to_string(), |n| v.words.size(n));
                     let own = if p.own { format!(" ({})", v.t("admin.ownRoom")) } else { String::new() };
-                    text(ui, v.words.with("admin.ofRoom", &[&v.words.size(p.used), &most]) + &own, font(FINE), pal().ink);
+                    let current = p.used.saturating_sub(p.legacy_used);
+                    text(ui, v.words.with("admin.ofRoom", &[&v.words.size(current), &most]) + &own, font(FINE), pal().ink);
+                    if p.legacy_used > 0 {
+                        fine(ui, v.words.with("admin.linkedUsage", &[&v.words.size(p.used), &v.words.size(p.legacy_used)]));
+                    }
                     ui.add_space(5.0);
                     let of = p.most.unwrap_or(o.disk).max(1);
-                    bar(ui, p.used as f32 / of as f32, p.most.is_some() && p.used as f64 >= of as f64 * 0.9);
+                    bar(ui, current as f32 / of as f32, p.most.is_some() && current as f64 >= of as f64 * 0.9);
                 };
                 let (open, on) = (s.room.as_ref().is_some_and(|r| r.id == p.id), !s.busy.contains(&p.id));
                 let mut pressed = false;
@@ -870,7 +887,7 @@ impl Admin {
                 let got = gigabytes(&f.gb).ok().flatten();
                 let r = room_field(ui, v, "storage of one person", &title, &mut f.gb, f.pressed && got.is_none(), true);
                 let warn = match got {
-                    Some(n) if n < p.used => Some(v.t("admin.lessThanUsed").to_string()),
+                    Some(n) if n < p.used.saturating_sub(p.legacy_used) => Some(v.t("admin.lessThanUsed").to_string()),
                     Some(n) if n > o.disk => Some(v.words.with("admin.moreThanDisk", &[&v.words.size(o.disk)])),
                     _ => None,
                 };
@@ -1283,7 +1300,7 @@ mod tests {
         let today = net::now() / DAY * DAY;
         let wish = |n: u64| Wished { id: format!("w{n}"), title: if n == 0 { LONG.into() } else { String::new() }, owner: "Sam de Boer".into(), size: 5 << 30, expires: net::now() + DAY, keep: 2_419_200, reason: if n == 0 { LONG.repeat(3) } else { String::new() } };
         let room = |n: u64| RoomWished { id: format!("r{n}"), name: if n == 0 { LONG.into() } else { "Noor Bakker".into() }, used: 9 << 30, most: Some(10 << 30), wants: 20 << 30, reason: if n == 0 { LONG.repeat(2) } else { String::new() }, by_itself: (n == 1).then(|| net::now() + 60) };
-        let person = |n: u64| PersonUse { id: format!("p{n}"), most: Some(100 << 30), own: n.is_multiple_of(3), name: format!("Persoon {n}"), email: format!("een.heel.lang.adres.van.persoon.{n}@afdeling.example.nl"), transfers: 1000, used: (200 - n) << 29 };
+        let person = |n: u64| PersonUse { usernames: vec![format!("user{n}"), format!("second{n}")], legacy_used: 0, id: format!("p{n}"), most: Some(100 << 30), own: n.is_multiple_of(3), name: format!("Persoon {n}"), email: format!("een.heel.lang.adres.van.persoon.{n}@afdeling.example.nl"), transfers: 1000, used: (200 - n) << 29 };
         let a = page(Overview {
             used: 45 << 30,
             free: 3 << 30,
@@ -1448,6 +1465,17 @@ mod tests {
         a.state.borrow_mut().find_person = "persoon 57".into();
         press(&ctx, &mut a, 1132.0, "Aanpassen");
         assert!(seen(&mut a, Lang::Nl, 1132.0).contains("Terug naar de standaard (10 GB)"));
+    }
+
+    #[test]
+    fn people_show_and_find_linked_logins_beside_the_name() {
+        let mut a = busy();
+        a.state.borrow_mut().tab = Tab::People;
+        a.state.borrow_mut().find_person = "SECOND57 persoon".into();
+        for width in [360.0, 1132.0] {
+            let words = seen(&mut a, Lang::Nl, width);
+            assert!(words.contains("Persoon 57  ·  user57, second57") && !words.contains("Persoon 56"), "{words}");
+        }
     }
 
     #[test]

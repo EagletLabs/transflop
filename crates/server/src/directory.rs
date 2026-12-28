@@ -82,6 +82,13 @@ fn parts(address: &str) -> Option<(bool, &str)> {
     right.then_some((tls, host))
 }
 
+/// An admin label only. It never participates in matching or authorizing a recipient.
+pub fn short_username(value: &str) -> Option<String> {
+    let local = value.rsplit('\\').next()?.split('@').next()?.trim();
+    (!local.is_empty() && local.chars().all(|c| seen(c) && !c.is_whitespace()) && local.chars().count() <= MOST_SHOWN_WORDS)
+        .then(|| local.to_owned())
+}
+
 fn shown(text: &str) -> String {
     text.trim().chars().filter(|c| seen(*c)).take(MOST_SHOWN_WORDS).collect()
 }
@@ -119,15 +126,23 @@ impl Drop for Asking<'_> {
 struct Entry {
     colleague: Colleague,
     has_name: bool,
+    username: Option<String>,
 }
 
 impl Asking<'_> {
     /// Those this finds among who can be chosen, `most` at most; and whether there are more.
     fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Entry>, bool), &'static str> {
+        self.find_with_logins(filter, most, false)
+    }
+
+    fn find_with_logins(&mut self, filter: &str, most: usize, logins: bool) -> Result<(Vec<Entry>, bool), &'static str> {
         let to = &self.of.to;
         let filter = format!("(&{}{filter})", to.filter);
         let options = SearchOptions::new().sizelimit(most as i32 + 1).timelimit(PATIENCE.as_secs() as i32);
-        let attributes = vec![to.id_attribute.as_str(), &to.name_attribute, &to.join_attribute, MAIL, DEPARTMENT];
+        let mut attributes = vec![to.id_attribute.as_str(), &to.name_attribute, &to.join_attribute, MAIL, DEPARTMENT];
+        if logins {
+            attributes.extend(["sAMAccountName", "userPrincipalName", "uid"]);
+        }
         let found = self.conn.with_search_options(options).with_timeout(PATIENCE).search(&to.base, Scope::Subtree, &filter, attributes);
         let ldap3::SearchResult(entries, result) = found.map_err(|e| failure(&e))?;
         // (4: there are more than were asked for. 3: it took too long; what came may not be all.)
@@ -149,7 +164,7 @@ impl Asking<'_> {
 
     fn by_mail(&mut self, email: &str) -> Result<Vec<Entry>, &'static str> {
         let filter = format!("({MAIL}={})", escaped(email));
-        let (mut entries, more) = self.find(&filter, MOST_LINKED)?;
+        let (mut entries, more) = self.find_with_logins(&filter, MOST_LINKED, true)?;
         if more || entries.iter().any(|e| !e.colleague.mail.eq_ignore_ascii_case(email)) {
             return Err("incomplete or inconsistent directory results for email linking");
         }
@@ -265,7 +280,9 @@ impl Directory {
         let name = [display, mail.clone(), text(&self.to.join_attribute)].into_iter().find(|n| !n.is_empty())?;
         let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
         let colleague = Colleague { id: format!("{}:{hex}", self.to.id_attribute.to_lowercase()), name, mail, department: text(DEPARTMENT) };
-        Some(Entry { colleague, has_name })
+        let username = ["sAMAccountName", "userPrincipalName", "uid"].into_iter()
+            .find_map(|attr| of(attr).first().and_then(|value| short_username(value)));
+        Some(Entry { colleague, has_name, username })
     }
 
     fn connect(&self) -> Result<Asking<'_>, &'static str> {
@@ -389,10 +406,10 @@ impl Directory {
 
     /// The caller has verified the OIDC email. Only filtered, complete, exact mail matches
     /// can grant recipient rights. Display-only searches never contribute an identifier.
-    pub fn linked(&self, email: &str) -> Result<(Place, Option<String>), Why> {
+    pub fn linked(&self, email: &str) -> Result<(Place, Option<String>, Vec<String>), Why> {
         let entries = self.ask(|a| a.by_mail(email))?;
         if entries.is_empty() {
-            return Ok((Place::None, None));
+            return Ok((Place::None, None, Vec::new()));
         }
         // by_mail sorted by stable directory id. Prefer a readable name over a UPN
         // or a short login. Ties are independent of sign-in order and LDAP result order.
@@ -405,8 +422,11 @@ impl Directory {
         } else {
             None
         };
+        let mut usernames: Vec<_> = entries.iter().filter_map(|e| e.username.clone()).collect();
+        usernames.sort_by_key(|s| s.to_ascii_lowercase());
+        usernames.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         let ids = entries.into_iter().map(|e| e.colleague.id).collect();
-        Ok((Place::Linked(ids), name))
+        Ok((Place::Linked(ids), name, usernames))
     }
 
     /// The stable directory identity and optional display name from the same lookup.

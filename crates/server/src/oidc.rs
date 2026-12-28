@@ -196,9 +196,11 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
         who.directory_names = d.use_display_name();
         let claim = |key: &str| said(&claims, key).filter(|_| key != "email" || vouched(&claims, oidc));
         if d.join_provider() {
+            let mut usernames = Vec::new();
             // A trust override for legacy email delivery must never link accounts.
             if email_verified(&claims) && crate::mail::address(&who.email).is_some() {
-                let (place, mut display) = d.linked(&who.email).map_err(|_| (503, "directory linking is unavailable"))?;
+                let (place, mut display, accounts) = d.linked(&who.email).map_err(|_| (503, "directory linking is unavailable"))?;
+                usernames = accounts;
                 if display.is_none() {
                     display = d.fallback_name(claim);
                 }
@@ -207,7 +209,7 @@ fn finish(req: &Request, app: &App, oidc: &Oidc, state: &str, asked: &[(String, 
                     who.name = name;
                 }
             }
-            app.people.join(&mut who, bare(&oidc.issuer)).map_err(|e| match e.kind() {
+            app.people.join(&mut who, bare(&oidc.issuer), usernames).map_err(|e| match e.kind() {
                 std::io::ErrorKind::PermissionDenied => (403, "the linked account could not be verified"),
                 _ => (500, "a profile can't be kept"),
             })?;

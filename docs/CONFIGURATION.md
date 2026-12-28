@@ -164,8 +164,14 @@ TRANSFER_LDAP_JOIN_ATTRIBUTE=mail
   supply a name. An email-style login cannot replace an existing readable name on a linked profile.
 - For an exact label, set `TRANSFER_LDAP_LINKED_NAMES={"alex@example.org":"Rivera, A"}` in a private
   configuration file. This is display-only, applies after a fresh verified link, and grants no access.
-  Admins see the shared label on previously linked storage rows and transfer owners. Each original
-  storage row keeps its own key and usage. Historical audit records are unchanged.
+- The admin user list groups profiles by their verified email link, with a single storage control for
+  the primary profile. An identical saved address alone cannot combine two accounts. Old transfers
+  keep their original keys and accounting. The list includes their sizes in the combined total and
+  shows them separately from the active quota. Historical audit records are unchanged.
+- At each linked sign-in, the directory lookup refreshes the admin-only list of short usernames.
+  The server uses `sAMAccountName`, then `userPrincipalName`, then `uid` for each eligible entry,
+  strips the domain and removes duplicates. Administrators can search by these usernames.
+  They are display labels only. They never grant access. After upgrading, sign in again to populate them.
 - Turning linking off returns to per-subject sign-ins. It does not redistribute transfers created under the primary
   profile. Back up the data before enabling linking. Older server versions may discard link metadata when saving profiles.
 

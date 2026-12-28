@@ -574,7 +574,14 @@ pub struct SetRoom {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PersonUse {
+    /// Primary profile. Changes to storage limits are addressed to this id.
     pub id: String,
+    /// Short directory usernames, only for the admin list.
+    #[serde(default)]
+    pub usernames: Vec<String>,
+    /// Portion of used that is still charged to pre-link storage profiles.
+    #[serde(default)]
+    pub legacy_used: u64,
     pub name: String,
     pub email: String,
     pub transfers: u32,
