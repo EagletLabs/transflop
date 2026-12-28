@@ -1,8 +1,6 @@
 // The canvas may be deployed separately. Native date controls use the administrator's local time.
 const strings = {
   title: ["Maintenance notice", "Onderhoudsbericht", "Wartungshinweis", "Avis de maintenance", "Aviso de mantenimiento"],
-  schedule: ["Schedule notice", "Bericht plannen", "Hinweis planen", "Planifier un avis", "Programar aviso"],
-  edit: ["Edit notice", "Bericht wijzigen", "Hinweis ändern", "Modifier l’avis", "Editar aviso"],
   help: ["Visible to everyone, including visitors with a link. Transfers stay available.",
     "Zichtbaar voor iedereen, ook voor bezoekers met een link. Transfers blijven beschikbaar.",
     "Für alle sichtbar, auch für Besucher mit Link. Transfers bleiben verfügbar.",
@@ -35,9 +33,8 @@ css.textContent = `
   canvas#page { top: var(--notice-height, 0px) !important; height: calc(100% - var(--notice-height, 0px)) !important; }
   #notice-bar, #notice-editor { font: 15px/1.45 system-ui, sans-serif; color: #172f49; }
   #notice-bar:not([hidden]) { display:flex; align-items:center; justify-content:center; gap:12px;
-    flex-wrap:wrap; padding:8px 16px; background:#edf4fc; border-bottom:1px solid #c9d9eb;
+    flex-wrap:wrap; padding:8px 16px; background:#fff1cf; border-bottom:1px solid #daa447; color:#56370a;
     max-height:26vh; overflow:auto; position:relative; z-index:1; }
-  #notice-bar.active { background:#fff1cf; border-color:#daa447; color:#56370a; }
   #notice-info { max-width:1100px; white-space:pre-line; overflow-wrap:anywhere; }
   #notice-info strong { margin-right:12px; }
   #notice-bar small { display:block; font-size:13px; margin-top:2px; }
@@ -52,14 +49,14 @@ css.textContent = `
     border:1px solid #94a8bc; border-radius:7px; resize:vertical; }
   #notice-editor footer, #notice-editor .shortcuts { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
   #notice-editor footer { justify-content:flex-end; margin-top:22px; }
-  #notice-editor button, #notice-bar button { cursor:pointer; padding:7px 13px; background:#fff; font:600 14px/1.4 system-ui;
+  #notice-editor button { cursor:pointer; padding:7px 13px; background:#fff; font:600 14px/1.4 system-ui;
     color:#174f85; border:1px solid #99b3ce; border-radius:7px; }
   #notice-editor .shortcuts button { font-size:13px; border:none; padding:5px 0; margin-right:8px; background:transparent; }
-  #notice-editor button:hover, #notice-bar button:hover { text-decoration:underline; }
+  #notice-editor button:hover { text-decoration:underline; }
   #notice-editor button[type=submit] { color:white; background:#145c9e; border-color:#145c9e; }
   #notice-editor #remove-notice { margin-right:auto; border-color:transparent; color:#ae2c26; }
   #notice-editor [role=alert] { color:#ae2c26; }
-  #notice-editor :focus-visible, #notice-bar button:focus-visible { outline:3px solid #397abd; outline-offset:2px; }
+  #notice-editor :focus-visible { outline:3px solid #397abd; outline-offset:2px; }
 `;
 document.head.append(css);
 
@@ -69,8 +66,7 @@ bar.hidden = true;
 const info = document.createElement("div");
 info.id = "notice-info";
 info.setAttribute("role", "status");
-const edit = document.createElement("button");
-bar.append(info, edit);
+bar.append(info);
 document.body.prepend(bar);
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--notice-height", bar.offsetHeight + "px");
@@ -98,28 +94,16 @@ async function admin(action, fields = {}) {
   return result.json();
 }
 
-let managed, active;
-let lastDrawn;
-function render() {
-  const state = JSON.stringify([language(), active, !!managed, managed?.notice]);
-  if (state === lastDrawn) return;
-  lastDrawn = state;
-  const notice = active || managed?.notice;
+// The public banner never contains an editor or a future notice.
+function render(notice) {
+  bar.hidden = !notice || isAdminPage();
   info.replaceChildren();
+  if (bar.hidden) return;
   const heading = document.createElement("strong");
   heading.textContent = t("title");
-  info.append(heading);
-  if (notice) {
-    // Admin text is always plain text, including when it looks like markup.
-    info.append(notice.message);
-    const times = document.createElement("small");
-    times.textContent = active ? t("end") + " " + format(notice.end) : format(notice.start) + " – " + format(notice.end);
-    info.append(times);
-  }
-  edit.hidden = !managed;
-  edit.textContent = t(managed?.notice ? "edit" : "schedule");
-  bar.hidden = !active && !managed;
-  bar.classList.toggle("active", !!active);
+  const times = document.createElement("small");
+  times.textContent = t("end") + " " + format(notice.end);
+  info.append(heading, notice.message, times);
 }
 
 function openEditor({notice, now}) {
@@ -199,54 +183,39 @@ function openEditor({notice, now}) {
 }
 
 const isAdminPage = () => location.pathname.replace(/\/+$/, "") === "/admin";
-edit.onclick = async () => {
-  edit.disabled = true;
-  try {
-    const current = await admin("get");
-    if (isAdminPage()) openEditor(current);
-  } catch {
-    alert(t("failed"));
-    refresh();
-  } finally {
-    edit.disabled = false;
-  }
+// Opened only by the admin Maintenance tab. Fetch the latest schedule before
+// editing and let the tab refresh its summary after saving, clearing or cancelling.
+window.transferEditNotice = async () => {
+  const current = await admin("get");
+  if (!isAdminPage() || dialog.open) return;
+  openEditor(current);
+  await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+  dialog.replaceChildren();
 };
 
 let timer, expiry, generation = 0;
 async function refresh() {
   const request = ++generation;
   clearTimeout(timer);
-  if (!isAdminPage() && (managed || dialog.open)) {
-    managed = null;
-    if (dialog.open) dialog.close();
-    render();
+  if (!isAdminPage() && dialog.open) dialog.close();
+  if (isAdminPage()) {
+    clearTimeout(expiry);
+    render(null);
+    return;
   }
   if (document.hidden) return;
-  if (isAdminPage()) {
-    admin("get").catch(() => null).then(result => {
-      if (request !== generation || !isAdminPage()) return;
-      managed = result;
-      if (!managed && dialog.open) dialog.close();
-      render();
-    });
-  }
   let delay = 30;
   try {
     const response = await fetch("/api/maintenance", {signal:AbortSignal.timeout(10000)});
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (request !== generation) return;
-    active = data.notice;
     delay = data.refresh;
     clearTimeout(expiry);
-    if (active) {
-      expiry = setTimeout(() => {
-        active = null;
-        if (managed?.notice?.end <= data.notice.end) managed = null;
-        render();
-      }, Math.min((active.end - data.now) * 1000, 2147483647));
+    if (data.notice) {
+      expiry = setTimeout(() => render(null), Math.min((data.notice.end - data.now) * 1000, 2147483647));
     }
-    render();
+    render(data.notice);
   } catch {
     // A transient network failure should not interrupt transfers or extend a notice past its end.
     delay = 10;

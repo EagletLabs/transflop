@@ -22,7 +22,7 @@ See [branding and app menu](BRANDING.md) for the schema, limits and a Docker exa
 
 ## Maintenance notices
 
-In **Administration**, choose **Schedule notice**. Enter up to 500 characters of plain text.
+Open **Administration → Maintenance → Schedule notice**. Enter up to 500 characters of plain text.
 Choose a start and end using the time zone shown in the editor. For example, choose **Today 17:00**
 and **3 days after start** to finish at 17:00 three calendar days later. Choose **Now** for immediate display.
 If the start has already passed, the notice appears as soon as you save.
@@ -30,7 +30,8 @@ If the start has already passed, the notice appears as soon as you save.
 One notice per installation can be scheduled, edited or removed. During its window everyone can see it,
 including visitors with a transfer link. Keep private details out of the message. Transfers remain available.
 Open pages refresh within 30 seconds and at the scheduled boundaries. Schedules survive restarts.
-The server supplies the editor and banner to the page, including separately deployed canvas builds.
+The admin page shows the schedule in the Maintenance tab. Only public-facing screens show the banner.
+If you deploy a separate web bundle, upgrade it with the server to include the new tab.
 
 ## Signing in
 

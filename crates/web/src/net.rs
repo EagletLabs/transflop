@@ -93,6 +93,8 @@ mod browser {
         fn js_read(file: &File, from: f64, to: f64) -> js_sys::Promise;
         #[wasm_bindgen(js_namespace = window, js_name = transferMake)]
         fn js_make(pieces: &Array, name: &str, kind: &str) -> File;
+        #[wasm_bindgen(catch, js_namespace = window, js_name = transferEditNotice)]
+        fn js_edit_notice() -> Result<js_sys::Promise, JsValue>;
         #[wasm_bindgen(js_namespace = window, js_name = transferCopy)]
         fn js_copy(text: &str) -> js_sys::Promise;
         #[wasm_bindgen(js_namespace = window, js_name = transferPick)]
@@ -131,6 +133,11 @@ mod browser {
 
     pub fn spawn(work: impl std::future::Future<Output = ()> + 'static) {
         wasm_bindgen_futures::spawn_local(work);
+    }
+
+    pub async fn edit_notice() -> bool {
+        let Ok(dialog) = js_edit_notice() else { return false };
+        JsFuture::from(dialog).await.is_ok()
     }
 
     async fn send(url: &str, token: Option<&str>, body: &JsValue, progress: &JsValue) -> Answer {
@@ -361,6 +368,7 @@ mod nowhere {
     pub struct File;
 
     pub fn spawn(_: impl std::future::Future<Output = ()> + 'static) {}
+    pub async fn edit_notice() -> bool { false }
     fn none() -> Answer {
         Answer { status: 0, body: String::new() }
     }

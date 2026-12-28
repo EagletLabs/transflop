@@ -1,5 +1,4 @@
-//! "Admin", in five parts: how full it is and of what (monitoring), the people and what each may keep, who asks for more
-//! time or room, the settings, and the log. What an admin has to know at once is above all of them.
+//! Administration: monitoring, people, requests, settings, maintenance notices and the log.
 
 use crate::app::{Screen, Shared, View};
 use crate::lang::{Lang, Words};
@@ -28,6 +27,7 @@ enum Tab {
     People,
     Wishes,
     Settings,
+    Maintenance,
     Log,
 }
 
@@ -62,6 +62,27 @@ struct State {
     mail: Option<MailForm>,
     /// Whose storage is being changed.
     room: Option<RoomForm>,
+    maintenance: Maintenance,
+}
+
+#[derive(serde::Deserialize)]
+struct Schedule {
+    now: u64,
+    notice: Option<Notice>,
+}
+
+#[derive(serde::Deserialize)]
+struct Notice {
+    message: String,
+    start: u64,
+    end: u64,
+}
+
+#[derive(Default)]
+struct Maintenance {
+    schedule: Option<Result<Schedule, No>>,
+    checked: u64,
+    busy: bool,
 }
 
 /// One person's storage while it is being changed.
@@ -991,6 +1012,63 @@ impl Admin {
         });
     }
 
+    // Only the Maintenance tab asks for unpublished text. The browser dialog uses native
+    // local date/time controls. Refresh after it closes, including on cancellation.
+    fn maintenance(&self, ui: &mut Ui, v: &View, m: &mut Maintenance, entered: bool) {
+        let elapsed = net::now().saturating_sub(m.checked);
+        let mut refresh = entered || m.schedule.is_none() || elapsed >= 30;
+        if !refresh {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(30 - elapsed));
+        }
+        let mut edit = false;
+        sheet(ui, |ui| {
+            fold(ui, v.t("admin.noticeTitle"), None);
+            part(ui, 20.0, 18.0, |ui| {
+                match &m.schedule {
+                    None => { fine(ui, v.t("admin.noticeLoading")); }
+                    Some(Err(no)) => {
+                        text(ui, v.said(*no), font(USUAL), pal().bad);
+                        ui.add_space(12.0);
+                        refresh |= Button::new(v.t("admin.tryAgain")).on(!m.busy).show(ui).clicked();
+                    }
+                    Some(Ok(schedule)) => {
+                        let now = schedule.now + elapsed;
+                        let notice = schedule.notice.as_ref().filter(|n| n.end > now);
+                        if let Some(n) = notice {
+                            let next = if n.start > now { n.start } else { n.end };
+                            ui.ctx().request_repaint_after(std::time::Duration::from_secs(next - now));
+                            strong(ui, v.t(if n.start > now { "admin.noticePlanned" } else { "admin.noticeLive" }));
+                            ui.add_space(4.0);
+                            let time = |at| format!("{} · {}", v.words.day(at), v.words.time(at));
+                            fine(ui, format!("{}  –  {}", time(n.start), time(n.end)));
+                            ui.add_space(12.0);
+                            usual(ui, &n.message);
+                        } else {
+                            usual(ui, v.t("admin.noticeEmpty"));
+                        }
+                        ui.add_space(16.0);
+                        let action = if notice.is_some() { "admin.noticeEdit" } else { "admin.noticePlan" };
+                        edit = Button::new(v.t(action)).blue().on(!m.busy).show(ui).clicked();
+                    }
+                }
+            });
+            sheet_foot(ui, v.t("admin.noticeHelp"));
+        });
+        if !m.busy && (refresh || edit) {
+            m.busy = true;
+            let (state, v) = (self.state.clone(), v.clone());
+            net::spawn(async move {
+                let result = if edit && !net::edit_notice().await {
+                    Err(No::Unreachable)
+                } else {
+                    v.ask("/api/admin/maintenance", &serde_json::json!({"action": "get"})).await
+                };
+                state.borrow_mut().maintenance = Maintenance { schedule: Some(result), checked: net::now(), busy: false };
+                v.repaint();
+            });
+        }
+    }
+
     fn settings(&self, ui: &mut Ui, v: &View, s: &mut State, o: &Overview) {
         // (As it is on the server, until something is changed here.)
         if s.form.as_ref().is_none_or(|f| !f.busy && !f.changed() && (f.was != o.limits || f.pressed)) {
@@ -1222,8 +1300,8 @@ impl Screen for Admin {
         }
         let waiting = o.wishes.len() + o.rooms.len();
         let wishes = if waiting > 0 { v.words.with("admin.tabWishesN", &[&waiting.to_string()]) } else { v.t("admin.tabWishes").into() };
-        let all = [(Tab::Watch, v.t("admin.tabWatch").into()), (Tab::People, v.t("admin.tabPeople").into()), (Tab::Wishes, wishes), (Tab::Settings, v.t("admin.tabSettings").into()), (Tab::Log, v.t("admin.tabLog").into())];
-        tabs(ui, &mut s.tab, &all);
+        let all = [(Tab::Watch, v.t("admin.tabWatch").into()), (Tab::People, v.t("admin.tabPeople").into()), (Tab::Wishes, wishes), (Tab::Settings, v.t("admin.tabSettings").into()), (Tab::Maintenance, v.t("admin.tabMaintenance").into()), (Tab::Log, v.t("admin.tabLog").into())];
+        let changed = tabs(ui, &mut s.tab, &all);
         ui.add_space(16.0);
         match s.tab {
             Tab::Watch => {
@@ -1247,6 +1325,7 @@ impl Screen for Admin {
             }
             Tab::Wishes => drop(beside(ui, 16.0, &[1.0, 1.0], |ui, n| if n == 0 { self.rooms(ui, v, s, &o) } else { self.wishes(ui, v, s, &o) })),
             Tab::Settings => self.settings(ui, v, s, &o),
+            Tab::Maintenance => self.maintenance(ui, v, &mut s.maintenance, changed),
             Tab::Log => self.log(ui, v, s),
         }
         self.delete(ui, v, s);
@@ -1287,7 +1366,8 @@ mod tests {
     }
 
     fn page(o: Overview) -> Admin {
-        let s = State { overview: Some(Rc::new(o)), ..Default::default() };
+        let maintenance = Maintenance { schedule: Some(Ok(Schedule { now: net::now(), notice: None })), checked: net::now(), busy: false };
+        let s = State { overview: Some(Rc::new(o)), maintenance, ..Default::default() };
         Admin { state: Shared::new(s.into()) }
     }
 
@@ -1316,6 +1396,9 @@ mod tests {
         {
             let mut s = a.state.borrow_mut();
             s.unread = Unread { damaged: 1, old: 2 };
+            s.maintenance.schedule = Some(Ok(Schedule { now: net::now(), notice: Some(Notice {
+                start: net::now() + HOUR, end: net::now() + DAY, message: LONG.repeat(3),
+            }) }));
             s.all = Rc::new((0..120).map(held).collect());
             s.log = Rc::new((1..=200).rev().map(event).collect());
             s.older = true;
@@ -1327,7 +1410,7 @@ mod tests {
         words_in(&alone(&Context::default(), lang, wide, a, vec![]))
     }
 
-    const TABS: [Tab; 5] = [Tab::Watch, Tab::People, Tab::Wishes, Tab::Settings, Tab::Log];
+    const TABS: [Tab; 6] = [Tab::Watch, Tab::People, Tab::Wishes, Tab::Settings, Tab::Maintenance, Tab::Log];
 
     /// What all parts say together.
     fn all_seen(a: &mut Admin, lang: Lang, wide: f32) -> String {
@@ -1378,6 +1461,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn maintenance_is_managed_only_from_its_own_tab() {
+        let mut a = page(empty());
+        let ctx = Context::default();
+        for width in [360.0, 1132.0] {
+            a.state.borrow_mut().tab = Tab::Watch;
+            assert!(!seen(&mut a, Lang::Nl, width).contains("Bericht plannen"));
+            press(&ctx, &mut a, width, "Onderhoud");
+            assert!(seen(&mut a, Lang::Nl, width).contains("Bericht plannen"));
+        }
+        let mut a = busy();
+        a.state.borrow_mut().tab = Tab::Maintenance;
+        let scheduled = seen(&mut a, Lang::Nl, 1132.0);
+        assert!(scheduled.contains("Ingepland") && scheduled.contains("Bericht wijzigen"));
+        a.state.borrow_mut().maintenance.checked -= HOUR;
+        assert!(seen(&mut a, Lang::Nl, 1132.0).contains("Nu zichtbaar"));
+        a.state.borrow_mut().maintenance.checked -= DAY;
+        assert!(seen(&mut a, Lang::Nl, 1132.0).contains("Bericht plannen"));
     }
 
     #[test]
