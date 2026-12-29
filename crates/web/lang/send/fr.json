@@ -54,6 +54,7 @@
  "send.createLink": "Créer le lien",
  "send.filesFirst": "Ajoutez des fichiers pour créer un lien",
  "send.noNeedToWait": "L'envoi a commencé. Inutile d'attendre.",
+ "send.savedDraft": "Envoi terminé. Retrouvez vos fichiers dans Mes transferts pendant 6 heures après l’envoi.",
  "send.allThere": "Tous les fichiers sont envoyés",
  "send.placeFirst": "Choisissez d'abord de conserver ou non le lieu des photos.",
  "send.fixFirst": "Un fichier ne peut pas être envoyé. Retirez-le ou sélectionnez-le à nouveau.",

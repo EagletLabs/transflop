@@ -54,6 +54,7 @@
  "send.createLink": "Link erstellen",
  "send.filesFirst": "Für einen Link Dateien hinzufügen",
  "send.noNeedToWait": "Der Upload läuft bereits. Sie müssen nicht warten.",
+ "send.savedDraft": "Hochgeladen. Die Dateien bleiben nach dem Hochladen 6 Stunden unter „Meine Transfers“ verfügbar.",
  "send.allThere": "Alle Dateien hochgeladen",
  "send.placeFirst": "Wählen Sie zuerst, ob Sie den Aufnahmeort behalten möchten.",
  "send.fixFirst": "Eine Datei kann nicht gesendet werden. Entfernen Sie sie oder wählen Sie sie erneut aus.",

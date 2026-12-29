@@ -72,7 +72,7 @@ async fn learn(v: View, news: Shared<Option<Option<MyTransfer>>>, id: String) {
     }
 }
 
-async fn ask_longer(v: View, ask: Shared<Ask>, id: String) {
+pub(super) async fn ask_longer(v: View, ask: Shared<Ask>, id: String) {
     let what = {
         let a = ask.borrow();
         Longer { id, keep: a.keep, reason: a.reason.trim().into() }
@@ -183,6 +183,17 @@ pub fn longer(ui: &mut Ui, v: &View, a: &mut Ask, now: &mut Keep, picked: bool, 
     }
 }
 
+/// The same sharing choices apply when publishing a draft after a reload.
+pub(super) fn sharing(ui: &mut Ui, v: &View, form: &mut Form, ask: &mut Ask, label: Label) -> bool {
+    form.below = ask.below();
+    let go = form.show(ui, v, label, |ui, keep, picked| longer(ui, v, ask, keep, picked, true));
+    if go && ask.below() == Below::Wished {
+        // A time chosen in the box without its button still counts as a request.
+        (ask.open, ask.asked) = (false, true);
+    }
+    go
+}
+
 /// The dashed box with its two buttons; `ask.rs` has it too, for who answers a request.
 /// `high`: at least so high.
 pub fn drop_box(ui: &mut Ui, v: &View, title: &str, lead: &str, high: f32) {
@@ -262,13 +273,7 @@ impl Send {
             }
             let hint = uploads.hint(v);
             let l = Label { go: v.t("send.createLink"), on: uploads.can_finish(), hint: &hint };
-            form.below = ask.borrow().below();
-            if form.show(ui, v, l, |ui, keep, picked| longer(ui, v, &mut ask.borrow_mut(), keep, picked, true)) {
-                let mut a = ask.borrow_mut();
-                if a.below() == Below::Wished {
-                    // (Chosen in the box, without its button: it shows as chosen, so it is asked.)
-                    (a.open, a.asked) = (false, true);
-                }
+            if sharing(ui, v, form, &mut ask.borrow_mut(), l) {
                 uploads.finish(v, Some(form.terms(v)));
             }
         };
@@ -487,6 +492,10 @@ impl Screen for Send {
         } else {
             self.dropped.extend(files);
         }
+    }
+
+    fn draft_id(&self) -> Option<String> {
+        self.uploads.draft_id()
     }
 
     fn unsaved(&self) -> bool {

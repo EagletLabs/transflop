@@ -54,6 +54,7 @@
  "send.createLink": "Crear enlace",
  "send.filesFirst": "Añada archivos para crear un enlace",
  "send.noNeedToWait": "La subida ya ha comenzado. No hace falta esperar.",
+ "send.savedDraft": "Subida completada. Los archivos estarán en Mis transferencias durante 6 horas tras la subida.",
  "send.allThere": "Se han subido todos los archivos",
  "send.placeFirst": "Elija primero si desea conservar la ubicación de las fotos.",
  "send.fixFirst": "No se puede enviar un archivo. Quítelo o vuelva a elegirlo.",

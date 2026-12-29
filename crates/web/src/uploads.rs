@@ -376,6 +376,10 @@ impl Uploads {
         Uploads { request, state: Default::default() }
     }
 
+    pub fn draft_id(&self) -> Option<String> {
+        self.state.borrow().draft.as_ref().map(|d| d.id.clone())
+    }
+
     pub fn stage(&self) -> Stage {
         let s = self.state.borrow();
         match &s.done {
@@ -466,7 +470,11 @@ impl Uploads {
         } else if s.asks_about_places() > 0 {
             v.t("send.placeFirst").into()
         } else if s.new_ones().all(|f| f.whole) {
-            v.t("send.allThere").into()
+            if self.request.is_none() && !s.adding && s.ending.is_none() {
+                v.t("send.savedDraft").into()
+            } else {
+                v.t("send.allThere").into()
+            }
         } else if s.waiting {
             v.t("send.offlineShort").into()
         } else if s.ending.is_some() {

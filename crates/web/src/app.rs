@@ -44,6 +44,9 @@ pub trait Screen {
     }
     fn files(&mut self, _v: &View, _files: Vec<Picked>) {}
 
+    /// A draft that is still open in this tab, including any unsaved sharing settings.
+    fn draft_id(&self) -> Option<String> { None }
+
     /// Whether leaving the page would throw something away: files on their way, words that were typed.
     fn unsaved(&self) -> bool {
         false
@@ -197,6 +200,7 @@ pub struct View {
     pub ctx: Context,
     /// The link that is being mailed: a box over the page.
     pub letter: Shared<Option<crate::mail::Letter>>,
+    pub sending: Option<String>,
     wishes: Shared<Vec<Wish>>,
 }
 
@@ -400,7 +404,7 @@ impl TransferApp {
 
     fn at(ctx: &Context, lang: Lang, origin: &str, route: Route) -> TransferApp {
         theme::dress(ctx);
-        let view = View { words: Rc::new(Words::new(lang)), me: None, config: Rc::new(no_config()), origin: origin.into(), ctx: ctx.clone(), letter: Shared::default(), wishes: Shared::default() };
+        let view = View { words: Rc::new(Words::new(lang)), me: None, config: Rc::new(no_config()), origin: origin.into(), ctx: ctx.clone(), letter: Shared::default(), sending: None, wishes: Shared::default() };
         TransferApp {
             pics: Pictures::default(),
             view,
@@ -573,7 +577,10 @@ impl TransferApp {
         // (Fulfilling one can bring another: those wait for the next frame.)
         let wishes = std::mem::take(&mut *self.view.wishes.borrow_mut());
         wishes.into_iter().for_each(|w| self.fulfil(w));
-        let v = self.view.clone();
+        let mut v = self.view.clone();
+        if self.route == Route::Mine {
+            v.sending = self.made.get(&Route::Send).and_then(|screen| screen.draft_id());
+        }
         let titled = Some((self.route.clone(), v.words.lang()));
         if self.titled != titled {
             self.titled = titled;

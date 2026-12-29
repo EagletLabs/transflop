@@ -202,6 +202,97 @@ fn id(id: &str) -> Id {
 }
 
 #[test]
+fn recover_an_upload_from_my_transfers_without_its_token() {
+    let s = serve(&[]);
+    let owner = person("sam");
+    let sam = s.sign_in(owner.clone());
+    let d = s.draft(&sam);
+    let keys = s.fill(&d, &[("folder/report.txt", b"report contents"), ("empty", b"")]);
+    let at = format!("/d/{}/{}", d.id, keys[0]);
+    assert_eq!(s.get(&at).status, 303);
+    assert_eq!(s.open("", &d.id, "").why(), Why::Gone);
+    let s = serve_on(s.data.clone(), &[]);
+    let sam = s.sign_in(Person { other_owners: vec![owner.id], ..person("linked") });
+    let admin = s.sign_in(Person { admin: true, ..person("other") });
+    let get = |cookie| s.post_as(cookie, "/api/mine", &());
+    let response = get(&sam);
+    assert!(!String::from_utf8_lossy(&response.body).contains(&d.token));
+    let mine = response.json::<Mine>();
+    assert!(mine.transfers.is_empty() && mine.drafts.len() == 1);
+    let draft = &mine.drafts[0];
+    assert_eq!(draft.arrived, 15);
+    assert_eq!(draft.files[0].path, "folder");
+    assert_eq!(draft.files.len(), 2);
+    assert!(draft.delete_at.abs_diff(crate::store::now() + 6 * HOUR) < 10);
+    assert!(get(&admin).json::<Mine>().drafts.is_empty());
+    let publish = PublishDraft { id: draft.id.clone(), keys, terms: once() };
+    for (cookie, why) in [("", Why::SignIn), (admin.as_str(), Why::Gone)] {
+        assert_eq!(s.post_as(cookie, "/api/publish-draft", &publish).why(), why);
+        assert_eq!(s.post_as(cookie, "/api/discard-draft", &id(&d.id)).why(), why);
+    }
+    let link = s.post_as(&sam, "/api/publish-draft", &publish).json::<Link>();
+    assert_eq!(link.id, d.id);
+    assert!(link.expires.abs_diff(crate::store::now() + HOUR) < 5);
+    assert!(get(&sam).json::<Mine>().drafts.is_empty());
+    assert_eq!(s.mine(&sam)[0].terms.limit, Some(1));
+    assert_eq!(s.post_as(&sam, "/api/publish-draft", &publish).why(), Why::Gone);
+    assert_eq!(s.post_as(&sam, "/api/discard-draft", &id(&d.id)).why(), Why::Gone);
+    assert_eq!(s.app.log.read(None, 100).iter().filter(|e| e.did == Did::Sent).count(), 1);
+    assert_eq!(s.get(&at).body, b"report contents");
+}
+
+#[test]
+fn recovered_links_obey_normal_sharing_settings_and_validate_terms() {
+    let s = serve(&[]);
+    let sam = s.sign_in(person("sam"));
+    let d = s.draft(&sam);
+    let keys = s.fill(&d, &[("report.txt", b"private")]);
+    let at = format!("/d/{}/{}", d.id, keys[0]);
+    let mut publish = PublishDraft { id: d.id.clone(), keys, terms: terms(0) };
+    assert_eq!(s.post_as(&sam, "/api/publish-draft", &publish).why(), Why::Bad);
+    publish.terms = locked("geheim");
+    assert_eq!(s.post_as(&sam, "/api/publish-draft", &publish).status, 200);
+    assert_eq!(s.open("", &d.id, "").why(), Why::PasswordNeeded);
+    assert_eq!(s.get(&at).status, 303);
+    let opened = s.open("", &d.id, "geheim");
+    let cookie = opened.header("Set-Cookie")[0].split(';').next().unwrap();
+    assert_eq!(s.get_as(cookie, &at).body, b"private");
+}
+
+#[test]
+fn partial_or_changed_uploads_cannot_be_published_and_can_be_discarded() {
+    let s = serve(&[]);
+    let sam = s.sign_in(person("sam"));
+    let d = s.draft(&sam);
+    let keys: Vec<String> = s.name(&d, &[("incomplete", b"123")]).json();
+    let publish = PublishDraft { id: d.id.clone(), keys: keys.clone(), terms: terms(HOUR) };
+    assert_eq!(s.post_as(&sam, "/api/publish-draft", &publish).why(), Why::Bad);
+    assert_eq!(s.piece(&d, &keys[0], 0, b"123").status, 200);
+    s.fill(&d, &[("new", b"new file")]);
+    assert_eq!(s.post_as(&sam, "/api/publish-draft", &publish).why(), Why::Busy);
+    assert_eq!(s.open(&sam, &d.id, "").why(), Why::Gone);
+    assert_eq!(s.app.store.used(), 11);
+    assert_eq!(s.post_as(&sam, "/api/discard-draft", &id(&d.id)).status, 200);
+    assert_eq!(s.app.store.used(), 0);
+    assert_eq!(s.finish(&d, Some(terms(HOUR))).why(), Why::Gone);
+}
+
+#[test]
+fn a_reply_to_a_file_request_is_never_an_outgoing_draft() {
+    let s = serve(&[]);
+    let sam = s.sign_in(person("sam"));
+    let request = s.post_as(&sam, "/api/ask", &terms(DAY)).json::<Link>();
+    let d = s.post("/api/draft", &NewDraft { request: Some(request.id), password: String::new() }).json::<Draft>();
+    let keys = s.fill(&d, &[("reply", b"hello")]);
+    assert!(s.post_as(&sam, "/api/mine", &()).json::<Mine>().drafts.is_empty());
+    let publish = PublishDraft { id: d.id.clone(), keys, terms: terms(HOUR) };
+    assert_eq!(s.post_as(&sam, "/api/publish-draft", &publish).why(), Why::Gone);
+    assert_eq!(s.post_as(&sam, "/api/discard-draft", &id(&d.id)).why(), Why::Gone);
+    assert_eq!(s.app.store.sweep(crate::store::now() + 7 * HOUR), 0);
+    assert_eq!(s.finish(&d, None).status, 200);
+}
+
+#[test]
 fn a_file_is_removed_while_it_is_on_its_way() {
     let s = serve(&[]);
     let d = s.draft(&s.sign_in(person("sam")));

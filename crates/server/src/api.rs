@@ -89,6 +89,8 @@ pub fn answer(req: &mut Request, app: &App, path: &str) -> Answer {
         "/api/ask" => ask(req, app),
         "/api/asked" => request(req, app),
         "/api/mine" => mine(req, app),
+        "/api/publish-draft" => publish_draft(req, app),
+        "/api/discard-draft" => discard_draft(req, app),
         "/api/change" => change(req, app),
         "/api/more" => more(req, app),
         "/api/longer" => longer(req, app),
@@ -338,7 +340,24 @@ fn finish(req: &mut Request, app: &App) -> Result<Answer, Why> {
         return Err(Why::Bad);
     }
     let terms = f.terms.map(|t| decided(app, was.what, t, Some(&was))).transpose()?;
-    let done = app.store.finish(&id, &token, terms, &f.comments)?;
+    finished(app, app.store.finish(&id, &token, terms, &f.comments)?)
+}
+
+fn publish_draft(req: &mut Request, app: &App) -> Result<Answer, Why> {
+    let (who, _) = signed(req, app)?;
+    let d: PublishDraft = read(req)?;
+    let terms = decided(app, What::Files, d.terms, None)?;
+    finished(app, app.store.publish_draft(&who, &d.id, &d.keys, terms)?)
+}
+
+fn discard_draft(req: &mut Request, app: &App) -> Result<Answer, Why> {
+    let (who, _) = signed(req, app)?;
+    let Id { id } = read(req)?;
+    app.store.discard_draft(&who, &id)?;
+    yes()
+}
+
+fn finished(app: &App, done: crate::store::Finished) -> Result<Answer, Why> {
     let n = &done.note;
     if !done.new.is_empty() {
         app.hooks.uploaded(n, &done.new);
@@ -452,7 +471,7 @@ fn me(req: &Request, app: &App) -> Result<Answer, Why> {
     Ok(json(
         200,
         &Me {
-            transfers: app.store.mine(&who).len() as u32,
+            transfers: app.store.live_count(&who) as u32,
             waiting: if who.admin { (app.store.wishes().len() + crate::room::waiting(app).len()) as u32 } else { 0 },
             used: app.store.used_by(&who.id),
             most: crate::room::most(&limits, Some(&p)),
@@ -485,7 +504,14 @@ fn mine(req: &mut Request, app: &App) -> Result<Answer, Why> {
         sender: n.sender,
         id: n.id,
     };
-    Ok(json(200, &Mine { transfers: app.store.mine(&who).into_iter().map(one).collect() }))
+    let (live, drafts) = app.store.mine(&who);
+    let drafts = drafts.into_iter().map(|d| UploadDraft {
+        id: d.id,
+        files: d.files.iter().map(|f| shown(f, true)).collect(),
+        arrived: d.arrived,
+        delete_at: d.delete_at,
+    }).collect();
+    Ok(json(200, &Mine { drafts, transfers: live.into_iter().map(one).collect() }))
 }
 
 fn change(req: &mut Request, app: &App) -> Result<Answer, Why> {

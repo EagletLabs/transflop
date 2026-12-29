@@ -17,6 +17,8 @@
 //! | `/api/ask` | `Terms` | `Link` | signed in |
 //! | `/api/asked` | `Open` | `Asked` | who may open it |
 //! | `/api/mine` | `null` | `Mine` | signed in |
+//! | `/api/publish-draft` | `PublishDraft` | `Link` | its owner |
+//! | `/api/discard-draft` | `Id` | `true` | its owner |
 //! | `/api/change` | `Change` | `true` | its owner |
 //! | `/api/more?id=` | `null` | `Draft`: add files to a finished one, then finish again | its owner |
 //! | `/api/longer` | `Longer` | `true` | its owner |
@@ -368,6 +370,25 @@ pub struct MyTransfer {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Mine {
     pub transfers: Vec<MyTransfer>,
+    #[serde(default)]
+    pub drafts: Vec<UploadDraft>,
+}
+
+/// An unpublished outgoing transfer. No upload credentials are returned.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct UploadDraft {
+    pub id: String,
+    pub files: Vec<FileShown>,
+    pub arrived: u64,
+    pub delete_at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PublishDraft {
+    pub id: String,
+    /// Exactly the files the owner reviewed, in order.
+    pub keys: Vec<String>,
+    pub terms: Terms,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

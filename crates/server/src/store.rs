@@ -5,7 +5,7 @@
 //! A transfer starts as a draft: files are named (`coming`), go up in pieces added at the end of what is there, and
 //! belong to it once it is finished (`files`). So how much of a file is on the disk says how much has arrived: that is
 //! all there is to going on where it stopped, also after a restart. A finished one can be added to the same way: what
-//! was there can be downloaded all the while. What was never finished goes a day after its last piece.
+//! was there can be downloaded all the while. Unpublished outgoing files expire after six hours without new data.
 //!
 //! Locks are taken in this order, and never the other way around: a person's turn, a note, what is held or taken.
 //! The list of all is never locked together with a note.
@@ -26,7 +26,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const NOTE: &str = "note";
 /// The note of the version before, which sealed nothing.
 const OLD_NOTE: &str = "transfer.json";
-/// What isn't finished goes this long after its last piece.
+/// A personal upload without a link. Replies and additions retain their existing grace period.
+const DRAFT_LIFETIME: u64 = 6 * 3600;
 const UNFINISHED: u64 = 24 * 3600;
 /// Unfinished answers to one request at once: whoever has its link can't fill the disk with empty folders.
 const MOST_ANSWERS: usize = if cfg!(test) { 20 } else { 200 };
@@ -133,6 +134,14 @@ pub struct Finished {
     pub first: bool,
 }
 
+/// Owner-visible files that have not been shared yet.
+pub struct Unpublished {
+    pub id: String,
+    pub files: Vec<Sent>,
+    pub arrived: u64,
+    pub delete_at: u64,
+}
+
 fn size(w: &Whom) -> usize {
     match w {
         Whom::Typed(t) => t.len(),
@@ -141,6 +150,10 @@ fn size(w: &Whom) -> usize {
 }
 
 impl Note {
+    fn personal_draft(&self) -> bool {
+        !self.finished && self.what == What::Files && self.request.is_none()
+    }
+
     pub fn is_owner(&self, who: Option<&Person>) -> bool {
         who.is_some_and(|p| p.id == self.owner || p.other_owners.contains(&self.owner))
     }
@@ -424,6 +437,23 @@ impl Transfer {
         ours.then(|| Hold { of: self, key })
     }
 
+    fn delete_at(&self) -> u64 {
+        self.touched.load(Ordering::Relaxed).saturating_add(DRAFT_LIFETIME)
+    }
+
+    /// The note changes when the file list changes, and each upload writes directly to its file.
+    /// Recover the last activity on restart, including for drafts created by older servers.
+    fn restore_activity(&self) {
+        let n = lock(&self.note);
+        if n.personal_draft() {
+            let modified = |key: &str| {
+                self.path(key).metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+            };
+            let last = n.coming.iter().filter_map(|f| modified(&f.key)).chain(modified(NOTE)).chain([n.created]).max().unwrap_or(n.created);
+            self.touched.store(last.min(now()), Ordering::Relaxed);
+        }
+    }
+
     fn touch(&self) {
         self.touched.store(now(), Ordering::Relaxed);
     }
@@ -563,6 +593,7 @@ impl Store {
             };
             let t = Transfer::new(at.clone(), keys.clone(), note, String::new());
             t.tidy();
+            t.restore_activity();
             t.count();
             if again {
                 t.save(&t.note()).map_err(|e| format!("a transfer's note can't be written: {e}"))?;
@@ -817,10 +848,19 @@ impl Store {
             return Err(Why::Gone);
         }
         // (One that is added to while its time ends is gone like any other.)
-        if Some(lock(&t.note)).is_some_and(|n| n.finished && n.expires <= now()) {
-            return Err(Why::Gone);
+        {
+            let n = lock(&t.note);
+            if n.personal_draft() {
+                // Checking progress must not keep an abandoned draft alive.
+                if t.delete_at() <= now() && lock(&t.held).is_empty() {
+                    return Err(Why::Gone);
+                }
+            } else if n.finished && n.expires <= now() {
+                return Err(Why::Gone);
+            } else {
+                t.touch();
+            }
         }
-        t.touch();
         Ok(t)
     }
 
@@ -869,6 +909,7 @@ impl Store {
                 return Err(Why::Bad);
             }
             n.coming.extend(sent);
+            t.touch();
             Ok(())
         })?;
         Ok(keys)
@@ -905,8 +946,8 @@ impl Store {
         }
         let (_, file_key) = self.file_key(people, &t, key)?;
         let done = sealed::append(&path, &file_key, key, at, len, size, from).map_err(failed("a piece couldn't be written"));
-        t.touch();
         if let Ok(have) = done {
+            if have > at { t.touch(); }
             t.arrived.fetch_add(have.saturating_sub(at), Ordering::Relaxed);
         }
         drop(hold);
@@ -927,6 +968,7 @@ impl Store {
         t.change(|n| {
             let i = n.coming.iter().position(|f| f.key == key).ok_or(Why::Gone)?;
             n.coming.remove(i);
+            t.touch();
             Ok(())
         })?;
         // (Whoever is adding to it just now removes it when done.)
@@ -941,7 +983,24 @@ impl Store {
     /// request has them. (Said twice, it is the same.)
     pub fn finish(&self, id: &str, token: &str, terms: Option<Decided>, comments: &[(String, String)]) -> Result<Finished, Why> {
         let t = self.senders(id, token)?;
+        self.complete(&t, terms, comments, None)
+    }
+
+    pub fn publish_draft(&self, who: &Person, id: &str, keys: &[String], terms: Decided) -> Result<Finished, Why> {
+        let t = lock(&self.all).get(id).cloned().ok_or(Why::Gone)?;
+        self.complete(&t, Some(terms), &[], Some((who, keys)))
+    }
+
+    fn complete(&self, t: &Transfer, terms: Option<Decided>, comments: &[(String, String)], recovery: Option<(&Person, &[String])>) -> Result<Finished, Why> {
         let before = t.note();
+        if let Some((who, keys)) = recovery {
+            if !before.personal_draft() || !before.is_owner(Some(who)) || t.delete_at() <= now() {
+                return Err(Why::Gone);
+            }
+            if before.coming.iter().map(|f| &f.key).ne(keys) || !lock(&t.held).is_empty() {
+                return Err(Why::Busy);
+            }
+        }
         if before.open {
             self.text_fits(&before, comments.iter().map(|(_, words)| clean_comment(words).len() as u64).sum())?;
             if before.files.is_empty() && before.coming.is_empty() || !before.finished && terms.is_none() != before.request.is_some() {
@@ -957,6 +1016,9 @@ impl Store {
         }
         let longest = self.limits().longest;
         let (new, over, first) = t.change(|n| {
+            if recovery.is_some() && (!n.personal_draft() || t.delete_at() <= now()) {
+                return Err(Why::Gone);
+            }
             if !n.open {
                 return Ok((Vec::new(), Vec::new(), false));
             }
@@ -1096,23 +1158,49 @@ impl Store {
         if own { Ok(t) } else { Err(Why::Gone) }
     }
 
-    /// Everything of this person that is finished and still there, newest first.
-    pub fn owned_all(&self, person: &str) -> Vec<Note> {
-        let mut all = self.everything().iter().filter_map(|t| Some(lock(&t.note)).filter(|n| n.owner == person && n.live()).map(|n| n.clone())).collect::<Vec<_>>();
-        all.sort_by_key(|n| std::cmp::Reverse(n.created));
-        all
+    pub fn live_count(&self, who: &Person) -> usize {
+        self.everything().iter().filter(|t| {
+            let n = lock(&t.note);
+            n.live() && n.is_owner(Some(who))
+        }).count()
     }
 
-    /// Keep the original owner on pre-link transfers so their encryption keys still apply.
-    pub fn mine(&self, who: &Person) -> Vec<Note> {
-        let mut notes = self.owned_all(&who.id);
-        for owner in &who.other_owners {
-            notes.extend(self.owned_all(owner));
+    /// Take one snapshot per transfer, so a concurrent publish cannot show up twice.
+    /// Keep the original owner on linked accounts for decryption.
+    pub fn mine(&self, who: &Person) -> (Vec<Note>, Vec<Unpublished>) {
+        let (mut live, mut drafts) = (Vec::new(), Vec::new());
+        let at = now();
+        for t in self.everything() {
+            let n = lock(&t.note);
+            if !n.is_owner(Some(who)) {
+                continue;
+            }
+            if n.live() {
+                live.push(n.clone());
+            } else if n.personal_draft() && !n.coming.is_empty() {
+                let end = t.delete_at();
+                if end > at {
+                    drafts.push(Unpublished {
+                        id: n.id.clone(),
+                        files: n.coming.clone(),
+                        arrived: t.arrived.load(Ordering::Relaxed),
+                        delete_at: end,
+                    });
+                }
+            }
         }
-        if !who.other_owners.is_empty() {
-            notes.sort_by_key(|n| std::cmp::Reverse(n.created));
-        }
-        notes
+        live.sort_by_key(|n| std::cmp::Reverse(n.created));
+        drafts.sort_by_key(|d| std::cmp::Reverse(d.delete_at));
+        (live, drafts)
+    }
+
+    pub fn discard_draft(&self, who: &Person, id: &str) -> Result<(), Why> {
+        let t = lock(&self.all).get(id).cloned().ok_or(Why::Gone)?;
+        self.remove_if(&t, |n| {
+            if !n.personal_draft() || !n.is_owner(Some(who)) { return Err(Why::Gone) }
+            if !lock(&t.held).is_empty() { return Err(Why::Busy) }
+            Ok(())
+        })
     }
 
     pub fn change(&self, t: &Transfer, terms: Decided) -> Result<(), Why> {
@@ -1250,19 +1338,22 @@ impl Store {
     // ---- Going
 
     fn remove(&self, t: &Transfer) -> Result<(), Why> {
-        let id = lock(&t.note).id.clone();
-        // (Under another name first: then it is gone at once and as a whole, whatever happens to the rest.)
+        self.remove_if(t, |_| Ok(()))
+    }
+
+    /// Check and rename under the note lock. A concurrent publish cannot turn a draft
+    /// into a live link between the expiry check and the removal.
+    fn remove_if(&self, t: &Transfer, check: impl FnOnce(&Note) -> Result<(), Why>) -> Result<(), Why> {
         let away = t.dir.with_extension("gone");
-        {
-            let mut all = lock(&self.all);
-            if !all.contains_key(&id) {
-                return Ok(());
-            }
+        let id = {
+            let n = lock(&t.note);
+            check(&n)?;
             match std::fs::rename(&t.dir, &away) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed("a transfer couldn't be removed")(e)),
-                _ => all.remove(&id),
-            };
-        }
+                _ => n.id.clone(),
+            }
+        };
+        lock(&self.all).remove(&id);
         if let Err(e) = std::fs::remove_dir_all(&away) {
             warning!("what is left of a transfer will be removed later: {}", e.kind());
         }
@@ -1282,6 +1373,16 @@ impl Store {
     pub fn sweep(&self, now: u64) -> usize {
         let mut gone = 0;
         for t in self.everything() {
+            if lock(&t.note).personal_draft() {
+                if t.delete_at() <= now {
+                    let removed = self.remove_if(&t, |n| {
+                        if !n.personal_draft() || t.delete_at() > now || !lock(&t.held).is_empty() { return Err(Why::Busy) }
+                        Ok(())
+                    });
+                    gone += usize::from(removed.is_ok());
+                }
+                continue;
+            }
             // (Asking again and again how far it is keeps nothing there that never began.)
             let nothing = Some(lock(&t.note)).is_some_and(|n| !n.finished && n.request.is_some() && n.created + NOTHING <= now) && t.arrived.load(Ordering::Relaxed) == 0;
             let late = nothing || t.touched.load(Ordering::Relaxed) + UNFINISHED <= now;
@@ -1461,6 +1562,50 @@ pub mod tests {
     }
 
     #[test]
+    fn only_upload_activity_extends_the_six_hour_deadline() {
+        let s = Scratch::new();
+        let a = there(&s, None, 0);
+        let d = a.draft();
+        let key = a.name(&d, 3).unwrap();
+        let t = lock(&a.store.all)[&d.0].clone();
+        t.touched.store(now() - 3600, Ordering::Relaxed);
+        let old = t.delete_at();
+        assert_eq!(a.store.have(&d.0, &d.1, &key), Ok(0));
+        assert_eq!(a.store.mine(&person("sam")).1[0].delete_at, old);
+        assert_eq!(a.add(&d, &key, 0, b"abc"), Ok(3));
+        let end = t.delete_at();
+        assert!(end > old && end.abs_diff(now() + 6 * 3600) < 3);
+        assert_eq!(a.store.sweep(end - 1), 0);
+        let hold = t.hold(&key).unwrap();
+        assert_eq!(a.store.sweep(end), 0, "a piece is still in flight");
+        drop(hold);
+        assert_eq!(a.store.sweep(end), 1);
+        assert!(!a.folder(&d.0).exists());
+        assert_eq!(a.store.used(), 0);
+    }
+
+    #[test]
+    fn a_restart_does_not_give_an_old_draft_six_more_hours() {
+        let s = Scratch::new();
+        let a = there(&s, None, 0);
+        let d = a.draft();
+        let key = a.name(&d, 3).unwrap();
+        a.add(&d, &key, 0, b"abc").unwrap();
+        let at = now() - DRAFT_LIFETIME - 60;
+        let t = lock(&a.store.all)[&d.0].clone();
+        t.change(|n| { n.created = at; Ok(()) }).unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+        for path in [t.path(NOTE), t.path(&key)] {
+            File::options().write(true).open(path).unwrap().set_modified(stamp).unwrap();
+        }
+        let a = there(&s, None, 0);
+        assert!(a.store.mine(&person("sam")).1.is_empty());
+        assert_eq!(a.finish(&d, Some(terms(WEEK, None))).err(), Some(Why::Gone));
+        assert_eq!(a.store.sweep(now()), 1);
+        assert!(!a.folder(&d.0).exists());
+    }
+
+    #[test]
     fn what_has_had_its_time_goes() {
         let s = Scratch::new();
         let a = there(&s, None, 0);
@@ -1540,7 +1685,7 @@ pub mod tests {
         // Its owner still sees that it was fetched, also after a restart.
         drop(a);
         let a = there(&s, None, 0);
-        let note = a.store.owned_all(&person("sam").id).remove(0);
+        let note = a.store.mine(&person("sam")).0.remove(0);
         assert_eq!((note.gone[0].downloads, note.files.len(), a.store.used()), (3, 0, 0));
     }
 

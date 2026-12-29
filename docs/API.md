@@ -65,7 +65,9 @@ curl -fsS "$at/d/$id/$key"
    From then on `https://…/<id>` works. For an answer to a request `terms` is `null`: who asked decided.
 
 After a broken connection `/api/have?id=&key=` (`null`) says how much there is. `/api/remove-file?id=&key=` (`null`) takes a
-file out again. What is never finished goes a day after its last piece.
+file out again. A personal upload without a link expires after six hours without an uploaded piece or file-list change.
+Reading progress or listing drafts does not extend that deadline. Unfinished replies and additions to
+existing links retain their prior cleanup rules.
 
 **Terms**: `{"title", "message", "keep", "limit", "who", "password"}`.
 
@@ -116,7 +118,9 @@ finds no unique identity. The field is for display and can change at the next si
 | `GET /api/maintenance` (anyone) | | Server time `now`, seconds until `refresh`, and active `notice` or `null` |
 | `GET /api/config` (anyone) | | What can be chosen, and the limits |
 | `GET /api/me` | | Who is signed in, their settings, what they use and may use, and in `room` how much more can be asked for and what was asked |
-| `/api/mine` | `null` | `{"transfers": […]}`, newest first |
+| `/api/mine` | `null` | `{"transfers": […], "drafts": […]}`, newest first |
+| `/api/publish-draft` | `{"id", "keys", "terms"}` | `Link` for a complete outgoing draft. Send the exact sequence of file keys reviewed by its owner. |
+| `/api/discard-draft` | `{"id"}` | `true`, removes an unpublished outgoing draft only |
 | `/api/change` | `{"id", "terms"}` | `true` |
 | `/api/more?id=` | `null` | `{"id", "token"}`: add files as to a draft, and finish again (`terms` may be `null`) |
 | `/api/longer` | `{"id", "keep", "reason"}` | `true`: asks an admin; `keep` is one of the `longer` of `/api/config` |
@@ -129,6 +133,14 @@ finds no unique identity. The field is for display and can change at the next si
 | `/api/sign-out` | `null` | `true` |
 
 `GET /sign-in?to=/path` starts signing in and comes back to that path.
+
+### Recovering an upload
+
+After a reload, the signed-in owner can find unpublished file uploads in `drafts` on
+`/api/mine`. Each entry contains `id`, `files`, the number of bytes received in `arrived`,
+and the Unix deadline `delete_at`. The upload token stays private. Review the files and
+choose sharing settings again. All files must be complete before publishing. The normal
+link lifetime starts at publication. This also works for verified linked owner accounts.
 
 ## For admins
 

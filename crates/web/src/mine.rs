@@ -8,7 +8,7 @@ use crate::net::{self, No};
 use crate::terms::{Form, Had, Kind};
 use crate::theme::*;
 use crate::widgets::*;
-use transflop_shared::api::{Change, Config, FileShown, Id, Longer, Me, MoreRoom, MyTransfer, Terms, What, Who, Wish, MOST_ROOM};
+use transflop_shared::api::{Change, Config, FileShown, Id, Longer, Me, MoreRoom, MyTransfer, PublishDraft, UploadDraft, Terms, What, Who, Wish, MOST_ROOM};
 use transflop_shared::Keep;
 use egui::{Stroke, Ui};
 use std::rc::Rc;
@@ -298,6 +298,10 @@ impl Changing {
 #[derive(Default)]
 struct State {
     all: Option<Vec<MyTransfer>>,
+    drafts: Vec<UploadDraft>,
+    checked: u64,
+    discarding: Option<String>,
+    review: Option<Review>,
     no: Option<No>,
     /// How often the server was asked: only the last answer counts.
     asked: u32,
@@ -311,6 +315,42 @@ struct State {
     looked: Option<u64>,
     /// A password that was just set, and for what: the server never says it again.
     password: Option<(String, String)>,
+}
+
+struct Review {
+    draft: UploadDraft,
+    form: Form,
+    ask: Shared<crate::send::Ask>,
+    ready: Option<transflop_shared::api::Link>,
+}
+
+async fn publish(state: Shared<State>, v: View, what: PublishDraft) {
+    let result = v.ask::<transflop_shared::api::Link>("/api/publish-draft", &what).await;
+    {
+        let mut s = state.borrow_mut();
+        s.busy = false;
+        match result {
+            Ok(link) => {
+                if let Some(review) = &mut s.review {
+                    if review.ask.borrow().below() == crate::terms::Below::Wished {
+                        net::spawn(crate::send::ask_longer(v.clone(), review.ask.clone(), link.id.clone()));
+                    }
+                    review.ready = Some(link);
+                }
+                s.touched = false;
+            }
+            Err(no) => {
+                if matches!(no, No::Why(transflop_shared::Why::Gone | transflop_shared::Why::Busy)) {
+                    s.review = None;
+                    s.touched = false;
+                }
+                v.failed(no);
+            }
+        }
+    }
+    v.me_again();
+    v.repaint();
+    load(state, v).await;
 }
 
 pub struct Mine {
@@ -333,7 +373,16 @@ async fn load(state: Shared<State>, v: View) {
             }
             v.repaint();
             match got {
-                Ok(m) => return (s.all, s.no) = (Some(m.transfers), None),
+                Ok(m) => {
+                    if s.drafts.len() > m.drafts.len() {
+                        // A draft may have expired or been published in another tab.
+                        v.me_again();
+                    }
+                    s.checked = net::now();
+                    s.drafts = m.drafts;
+                    (s.all, s.no) = (Some(m.transfers), None);
+                    return;
+                }
                 Err(no) => s.no = Some(no),
             }
             if s.no != Some(No::Unreachable) {
@@ -371,6 +420,126 @@ impl Mine {
         let state = Shared::<State>::default();
         net::spawn(load(state.clone(), v.clone()));
         Mine { state }
+    }
+
+    fn unpublished(&self, ui: &mut Ui, v: &View, s: &mut State) {
+        let now = net::now();
+        let mut refresh = false;
+        sheet(ui, |ui| {
+            sheet_head(ui, v.t("screens.drafts"), "", |ui| {
+                refresh = link(ui, v.t("screens.refreshDrafts"), FINE).clicked();
+            });
+            for draft in &s.drafts {
+                let Some(first) = draft.files.first() else { continue };
+                let bytes = draft.files.iter().map(|f| f.size).sum::<u64>();
+                let complete = draft.arrived == bytes;
+                let here = v.sending.as_ref() == Some(&draft.id);
+                let mut details = format!("{} · {}", count(&v.words, draft.files.len()), v.words.size(bytes));
+                if !complete {
+                    details = v.words.with("screens.incomplete", &[&v.words.size(draft.arrived), &v.words.size(bytes)]);
+                }
+                let row = FileRow {
+                    tile: Tile::File(&first.name), name: &first.name, small: &details, tone: if complete { Tone::Good } else { Tone::Plain },
+                    part: (!complete).then(|| draft.arrived as f32 / bytes.max(1) as f32),
+                };
+                row.show(ui, |ui| {
+                    if (complete || here) && Button::new(v.t("screens.resumeDraft")).small().blue().on(!s.busy && draft.delete_at > now).show(ui).clicked() {
+                        if here {
+                            v.go(Route::Send);
+                        } else {
+                            s.review = Some(Review { draft: draft.clone(), form: Form::new(v, Kind::Send), ask: Shared::default(), ready: None });
+                        }
+                    }
+                    if !here && Button::new(v.t("screens.delete")).small().danger().on(!s.busy).show(ui).clicked() {
+                        s.discarding = Some(draft.id.clone());
+                    }
+                }, |ui| {
+                    fine(ui, v.words.with("screens.draftUntil", &[&v.words.when(draft.delete_at)]));
+                });
+            }
+            sheet_foot(ui, v.t("screens.draftLifetime"));
+        });
+        if let Some(id) = s.discarding.clone() {
+            if let Some(d) = s.drafts.iter().find(|d| d.id == id) {
+                let title = name(&v.words, What::Files, "", &d.files);
+                let q = Question { title: v.t("screens.deleteTitle"), words: &v.words.with("screens.discardDraft", &[&title]), yes: v.t("screens.delete"), no: v.t("cancel"), danger: true };
+                if let Some(yes) = ask_first(ui.ctx(), "discard draft", &q) {
+                    if yes {
+                        s.busy = true;
+                        net::spawn(tell(self.state.clone(), v.clone(), "/api/discard-draft", Id { id }, "screens.discarded", |_| {}));
+                    }
+                    s.discarding = None;
+                }
+            } else {
+                s.discarding = None;
+            }
+        }
+        let elapsed = now.saturating_sub(s.checked);
+        if !s.busy && s.discarding.is_none() && (refresh || elapsed >= 30) {
+            s.checked = now;
+            net::spawn(load(self.state.clone(), v.clone()));
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+    }
+
+    fn review(&self, ui: &mut Ui, v: &View, s: &mut State) {
+        let Some(review) = &mut s.review else { return };
+        let draft = &review.draft;
+        let mut back = false;
+        if let Some(l) = &review.ready {
+            let terms = review.form.terms(v);
+            let title = name(&v.words, What::Files, &terms.title, &draft.files);
+            let password = review.form.password();
+            let until = v.words.when(l.expires);
+            let ready = crate::link::Ready {
+                to: Route::Link(l.id.clone()), title: &title, message: &terms.message, password,
+                facts: &[(v.t("send.until"), &until), (v.t("screens.contents"), &count(&v.words, draft.files.len()))],
+                invite: crate::mail::Invite { what: What::Files, terms: &terms, until: l.expires, has_password: password.is_some() },
+            };
+            middle(ui, 940.0, |ui| {
+                headed(ui, v.t("send.ready"), v.t("send.readyMore"));
+                ui.add_space(18.0);
+                crate::link::show(ui, v, &ready, |ui| back = Button::new(v.t("screens.backToMine")).show(ui).clicked());
+            });
+        } else {
+            let left = |ui: &mut Ui| {
+                if !s.busy {
+                    back = link(ui, v.t("screens.backToMine"), USUAL).clicked();
+                }
+                ui.add_space(12.0);
+                headed(ui, v.t("screens.resumeDraft"), v.t("screens.reviewDraft"));
+                ui.add_space(16.0);
+                sheet(ui, |ui| {
+                    sheet_head(ui, &count(&v.words, draft.files.len()), &v.words.size(draft.arrived), |_| {});
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for f in &draft.files {
+                            let path = if f.path.is_empty() { f.name.clone() } else { format!("{}/{}", f.path, f.name) };
+                            let row = FileRow { tile: Tile::File(&f.name), name: &path, small: &v.words.size(f.size), tone: Tone::Good, part: None };
+                            row.show(ui, |_| {}, |_| {});
+                        }
+                    });
+                    sheet_foot(ui, &v.words.with("screens.draftUntil", &[&v.words.when(draft.delete_at)]));
+                });
+            };
+            let expired = draft.delete_at <= net::now();
+            let action = crate::terms::Label { go: v.t("send.createLink"), on: !s.busy && !expired, hint: if expired { v.t("screens.ended") } else { "" } };
+            let (_, go) = two(ui, left, |ui| ui.add_enabled_ui(!s.busy, |ui| crate::send::sharing(ui, v, &mut review.form, &mut review.ask.borrow_mut(), action)).inner);
+            s.touched = review.form.typed() || review.form.password().is_some();
+            if go {
+                s.busy = true;
+                let what = PublishDraft { id: draft.id.clone(), keys: draft.files.iter().map(|f| f.key.clone()).collect(), terms: review.form.terms(v) };
+                net::spawn(publish(self.state.clone(), v.clone(), what));
+            }
+            if !expired {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(draft.delete_at.saturating_sub(net::now())));
+            }
+        }
+        if back {
+            s.review = None;
+            s.touched = false;
+            net::spawn(load(self.state.clone(), v.clone()));
+        }
     }
 
     fn line(ui: &mut Ui, v: &View, t: &MyTransfer, answers: usize, now: u64, wide: f32, on: bool) -> Option<Act> {
@@ -804,6 +973,9 @@ impl Screen for Mine {
     fn show(&mut self, ui: &mut Ui, v: &View) {
         let mut guard = self.state.borrow_mut();
         let s = &mut *guard;
+        if s.review.is_some() {
+            return self.review(ui, v, s);
+        }
         if s.changing.is_some() {
             return self.change(ui, v, s);
         }
@@ -833,7 +1005,12 @@ impl Screen for Mine {
             self.storage(ui, v, s, &me);
             ui.add_space(24.0);
         }
+        if !s.drafts.is_empty() {
+            self.unpublished(ui, v, s);
+            ui.add_space(24.0);
+        }
         match &s.all {
+            Some(all) if all.is_empty() && !s.drafts.is_empty() => {}
             None => {}
             Some(all) if all.is_empty() => {
                 let to = card(ui, v.t("screens.emptyTitle"), v.t("screens.emptyMore"), |ui| {
@@ -1070,6 +1247,38 @@ mod tests {
         assert_eq!(changed(form(), &t, Some("nieuw"), true).password, Some("nieuw".into()));
         t.has_password = false;
         assert_eq!(changed(form(), &t, None, true).password, None);
+    }
+
+    #[test]
+    fn unpublished_uploads_and_review_fit_in_every_language() {
+        let size = 20u64 << 30;
+        let f = FileShown { size, path: "Archive".into(), ..file("backup.zip", 0) };
+        let draft = UploadDraft { id: "ab12".into(), files: vec![f], arrived: size, delete_at: NOW + 6 * HOUR };
+        for lang in Lang::ALL {
+            let w = Words::new(lang);
+            for wide in [360.0, 1400.0] {
+                let mut m = Mine { state: Shared::default() };
+                {
+                    let mut s = m.state.borrow_mut();
+                    s.all = Some(vec![]);
+                    s.checked = NOW;
+                    s.drafts.push(draft.clone());
+                }
+                let list = painted(lang, wide, |ui, v| m.show(ui, v));
+                assert!(list.contains(w.t("screens.drafts")) && list.contains(w.t("screens.resumeDraft")));
+                assert!(list.contains(&w.size(size)) && !list.contains(w.t("screens.emptyTitle")));
+                m.state.borrow_mut().drafts[0].arrived -= 1;
+                let partial = painted(lang, wide, |ui, v| m.show(ui, v));
+                assert!(!partial.contains(w.t("screens.resumeDraft")));
+                let review = painted(lang, wide, |ui, v| {
+                    m.state.borrow_mut().review.get_or_insert_with(|| Review { draft: draft.clone(), form: Form::new(v, Kind::Send), ask: Shared::default(), ready: None });
+                    m.show(ui, v);
+                });
+                assert!(review.contains("Archive/backup.zip") && review.contains(w.t("send.createLink")));
+                m.state.borrow_mut().review.as_mut().unwrap().ready = Some(transflop_shared::api::Link { id: draft.id.clone(), expires: NOW + DAY });
+                assert!(painted(lang, wide, |ui, v| m.show(ui, v)).contains("transfer.example.nl/ab12"));
+            }
+        }
     }
 
     #[test]

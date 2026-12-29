@@ -54,6 +54,7 @@
  "send.createLink": "Create link",
  "send.filesFirst": "Add files to get a link",
  "send.noNeedToWait": "Your files are already uploading. No need to wait.",
+ "send.savedDraft": "Uploaded. Find these files in My transfers for 6 hours after upload.",
  "send.allThere": "All files are uploaded",
  "send.placeFirst": "First choose whether your photos may keep their location.",
  "send.fixFirst": "There is a file that can't go. Remove it or choose it again.",
