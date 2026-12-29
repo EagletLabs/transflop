@@ -1,8 +1,8 @@
-<p align="center"><a href="https://edicorai.github.io/transflop/"><img src="docs/images/transflop.png" width="96" height="96" alt=""></a></p>
+<p align="center"><a href="https://eagletlabs.github.io/transflop/"><img src="docs/images/transflop.png" width="96" height="96" alt=""></a></p>
 <h1 align="center">Transflop</h1>
 <p align="center">
-  <a href="https://edicorai.github.io/transflop/">Project site</a> ·
-  <a href="https://edicorai.github.io/transflop/#tour">Product tour</a> ·
+  <a href="https://eagletlabs.github.io/transflop/">Project site</a> ·
+  <a href="https://eagletlabs.github.io/transflop/#tour">Product tour</a> ·
   <a href="#trying-it">Quick start</a>
 </p>
 
@@ -24,12 +24,12 @@ Admins can [schedule a maintenance notice](docs/CONFIGURATION.md#maintenance-not
 
 ## Trying it
 
-GitHub Actions builds and tests the [container image](https://github.com/edicorAi/transflop/pkgs/container/transflop)
+GitHub Actions builds and tests the [container image](https://github.com/EagletLabs/transflop/pkgs/container/transflop)
 on Linux AMD64 and ARM64. A release tag such as `v0.1.15` must match the workspace version in
 `Cargo.toml`. Once all checks pass, the workflow publishes the tested images as `0.1.15` and `latest`.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin ghcr.io/edicorai/transflop:0.1.15
+docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin ghcr.io/eagletlabs/transflop:0.1.15
 ```
 
 Open http://localhost:8080. **Local testing only.** Everyone who can reach this instance is an admin and its key is stored beside the data.
@@ -50,7 +50,7 @@ docker run -d -p 8080:8080 -v transfer-data:/data -v /etc/transflop:/run/transfe
   -e TRANSFER_OIDC_CLIENT_ID=transflop \
   -e TRANSFER_OIDC_CLIENT_SECRET_FILE=/run/transfer/oidc-client-secret \
   -e TRANSFER_ADMIN_GROUP=transfer-admins \
-  ghcr.io/edicorai/transflop:0.1.15
+  ghcr.io/eagletlabs/transflop:0.1.15
 ```
 
 Use an HTTPS reverse proxy. See the [configuration guide](docs/CONFIGURATION.md) for the OIDC callback URL and production settings.
@@ -81,5 +81,5 @@ The site bundles [Manrope](docs/fonts/manrope-OFL.txt) and [Source Serif 4](docs
 
 Transflop is licensed under [Apache 2.0](LICENSE). It includes UI elements and wording derived from
 [PsiTransfer](https://github.com/psi-4ward/psitransfer) under its [BSD license](docs/LICENSE-PsiTransfer.txt).
-The palettes and parts of the translations are adapted from [Fileflop](https://github.com/edicorAi/fileflop) under Apache 2.0.
+The palettes and parts of the translations are adapted from [Fileflop](https://github.com/EagletLabs/fileflop) under Apache 2.0.
 See [font licenses](assets/fonts) and the [modified tiny_http library](vendor/tiny_http) for third-party notices.
