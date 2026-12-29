@@ -5,7 +5,8 @@
 use crate::sealed::Keys;
 use crate::store::{lock, now, write_whole};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use transflop_shared::api::{Did, Event};
+use transflop_shared::api::{Actions, Activity, Did, Event};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,13 @@ pub struct Log {
     pub keys: Arc<Keys>,
     /// The number of the next event. Held while a file is written.
     next: Mutex<u64>,
+    counts: Mutex<Counts>,
+}
+
+#[derive(Default)]
+struct Counts {
+    through: u64,
+    hours: BTreeMap<u64, Actions>,
 }
 
 /// "2026-12", in UTC: files in the order of their names are in the order of time.
@@ -77,7 +85,7 @@ impl Log {
         let dir = data.join("log");
         let failed = |e: std::io::Error| format!("the log in {} can't be opened: {e}", dir.display());
         std::fs::create_dir_all(&dir).map_err(failed)?;
-        let log = Log { dir: dir.clone(), keys, next: Mutex::new(1) };
+        let log = Log { dir: dir.clone(), keys, next: Mutex::new(1), counts: Mutex::default() };
         let files = log.files().map_err(failed)?;
         // (What the server was writing when it stopped has no end: it goes, or the next line would be stuck to it.)
         if let Some(newest) = files.last() {
@@ -201,8 +209,22 @@ impl Log {
     /// Oldest first, at most so many of what came after that event; and the number of the last that was looked at, also
     /// when it can't be read. (Found by halving, not by reading all that came before: it is asked every second.)
     pub fn after(&self, after: u64, most: usize) -> std::io::Result<(Vec<Event>, u64)> {
-        let (mut out, mut last) = (Vec::new(), after);
+        if most == 0 { return Ok((Vec::new(), after)) }
+        let mut out = Vec::new();
+        let last = self.visit(after, "", |event| {
+            out.push(event);
+            out.len() < most
+        })?;
+        Ok((out, last))
+    }
+
+    /// Stream complete lines, skipping old months and already counted events. Stop when take returns false.
+    fn visit(&self, after: u64, since: &str, mut take: impl FnMut(Event) -> bool) -> std::io::Result<u64> {
+        let mut last = after;
         for file in self.files()? {
+            if file.file_name().and_then(|n| n.to_str()).is_some_and(|n| n < since) {
+                continue;
+            }
             let mut file = match File::open(file) {
                 Ok(f) => BufReader::new(f),
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
@@ -219,7 +241,7 @@ impl Log {
             let Some((_, begins)) = numbered(&mut file, low)? else { continue };
             file.seek(SeekFrom::Start(begins))?;
             let mut line = Vec::new();
-            while out.len() < most {
+            loop {
                 line.clear();
                 file.read_until(b'\n', &mut line)?;
                 // (Without an end it is still being written.)
@@ -229,14 +251,42 @@ impl Log {
                 let line = String::from_utf8_lossy(&line);
                 if let Some((number, _)) = number_of(&line) {
                     last = last.max(number);
-                    out.extend(self.event(&line));
+                    if self.event(&line).is_some_and(|e| !take(e)) {
+                        return Ok(last);
+                    }
                 }
             }
-            if out.len() >= most {
-                break;
-            }
         }
-        Ok((out, last))
+        Ok(last)
+    }
+
+    /// Build the window once, then only read new lines. Never hold the writer lock during a scan.
+    pub fn activity(&self, at: u64, retention: u64) -> std::io::Result<Activity> {
+        const HOUR: u64 = 3600;
+        let days = retention.min(30);
+        let start = (at / HOUR + 1).saturating_sub(days * 24) * HOUR;
+        let mut counts = lock(&self.counts);
+        counts.hours.retain(|hour, _| *hour >= start);
+        let latest = self.last();
+        if counts.through < latest {
+            // Commit the counts and cursor together so a failed scan can be retried.
+            let mut hours = counts.hours.clone();
+            let through = self.visit(counts.through, &month(start), |e| {
+                if e.at >= start {
+                    let hour = e.at / HOUR * HOUR;
+                    match e.did {
+                        Did::SignedIn => hours.entry(hour).or_default().sign_ins += 1,
+                        Did::Sent | Did::Asked | Did::Received => hours.entry(hour).or_default().shares += 1,
+                        Did::Downloaded | Did::ReadText => hours.entry(hour).or_default().reads += 1,
+                        _ => {}
+                    }
+                }
+                e.number < latest
+            })?;
+            *counts = Counts { through, hours };
+        }
+        let hours = counts.hours.range(..=at).map(|(&at, &actions)| (at, actions)).collect();
+        Ok(Activity { at, days, hours })
     }
 
     /// Removes what happened before this moment.
@@ -310,6 +360,32 @@ mod tests {
         assert!(log.last() == 5 && log.read(Some(1), 10).is_empty() && log.read(None, 0).is_empty());
         // Nothing of it can be read on the disk.
         assert!(!std::fs::read_to_string(log.dir.join("2026-12")).unwrap().contains("Sam"));
+    }
+
+    #[test]
+    fn activity_follows_the_log_across_months_and_refreshes() {
+        let s = Scratch::new();
+        let log = open(&s);
+        log.add_at(DECEMBER - 31 * DAY, "Sam", Did::SignedIn, "");
+        log.add_at(DECEMBER - DAY, "Sam", Did::SignedIn, "");
+        for did in [Did::Sent, Did::Received, Did::Asked, Did::Changed, Did::Mailed] {
+            log.add_at(DECEMBER, "Sam", did, "private");
+        }
+        let first = log.activity(DECEMBER, 184).unwrap();
+        assert_eq!(first.days, 30);
+        assert_eq!(first.hours.len(), 2);
+        assert_eq!(first.hours[0].1.sign_ins, 1);
+        assert_eq!(first.hours[1].1, Actions { shares: 3, ..Default::default() });
+        log.add_at(DECEMBER + 1, "", Did::Downloaded, "private");
+        log.add_at(DECEMBER + 2, "Sam", Did::ReadText, "private");
+        for _ in 0..2 {
+            let again = log.activity(DECEMBER + 10, 30).unwrap();
+            assert_eq!(again.hours[1].1, Actions { shares: 3, reads: 2, sign_ins: 0 });
+            assert_eq!(again.hours, open(&s).activity(DECEMBER + 10, 30).unwrap().hours);
+            assert!(!serde_json::to_string(&again).unwrap().contains("private"));
+        }
+        assert_eq!(log.activity(DECEMBER + 29 * DAY, 30).unwrap().hours.len(), 1);
+        assert!(log.activity(DECEMBER + 30 * DAY, 30).unwrap().hours.is_empty());
     }
 
     #[test]

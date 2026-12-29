@@ -98,6 +98,14 @@ impl Sessions {
         found.or_else(|| self.dev.clone())
     }
 
+    /// Multiple tabs and devices can belong to the same person.
+    pub fn signed_in(&self, at: u64, primary: &HashMap<&str, &str>) -> usize {
+        let all = lock(&self.all);
+        all.values().filter(|s| s.until > at)
+            .map(|s| primary.get(s.who.id.as_str()).copied().unwrap_or(&s.who.id))
+            .collect::<std::collections::HashSet<_>>().len()
+    }
+
     /// Who they are in the directory, when that is known only later.
     pub fn placed(&self, req: &Request, place: &Place) {
         let Some(word) = self.word(req, NAME) else { return };
@@ -122,6 +130,18 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_counts_ignore_duplicates_and_expired_logins() {
+        let s = Sessions::default();
+        let at = now();
+        for id in ["one", "one", "linked", "other"] {
+            s.start(Person { id: id.into(), name: "Sam".into(), ..Default::default() }, at + 60);
+        }
+        assert_eq!(s.signed_in(at, &HashMap::new()), 3);
+        assert_eq!(s.signed_in(at, &HashMap::from([("linked", "one")])), 2);
+        assert_eq!(s.signed_in(at + 60, &HashMap::new()), 0);
+    }
 
     #[test]
     fn nobody_stays_longer_than_allowed() {

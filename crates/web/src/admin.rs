@@ -7,10 +7,13 @@ use crate::theme::*;
 use crate::widgets::*;
 use transflop_shared::api::*;
 use transflop_shared::Keep;
-use egui::text::{LayoutJob, TextFormat};
 use egui::{pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Mesh, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, WidgetInfo};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+#[path = "monitoring.rs"]
+mod monitoring;
+use monitoring::Panel;
 
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
@@ -34,6 +37,13 @@ enum Tab {
 #[derive(Default)]
 struct State {
     tab: Tab,
+    panel: Panel,
+    dashboard: monitoring::Dashboard,
+    loading: bool,
+    updated: u64,
+    checked: u64,
+    inventory_current: bool,
+    log_current: bool,
     /// None: not known yet.
     overview: Option<Rc<Overview>>,
     unread: Unread,
@@ -165,53 +175,53 @@ pub struct Admin {
 // ---------------------------------------------------------------------------------------------------------------
 // Asking the server.
 
-/// Everything on the page, asked again.
+/// Ask for detailed rows only on the two screens that display them.
 fn load(state: &Shared<State>, v: &View) {
-    let turn = {
-        let mut s = state.borrow_mut();
-        s.turn += 1;
-        s.turn
-    };
-    net::spawn(learn(state.clone(), v.clone(), turn));
+    let mut s = state.borrow_mut();
+    s.turn += 1;
+    s.loading = true;
+    net::spawn(learn(state.clone(), v.clone(), s.turn, s.tab, s.panel));
 }
 
-async fn learn(state: Shared<State>, v: View, turn: u32) {
-    // (The figures first: they are at the top.)
-    let overview = v.ask::<Overview>("/api/admin/overview", &()).await;
-    let ours = |s: &Shared<State>| s.borrow().turn == turn;
-    if !ours(&state) {
-        return;
-    }
-    match overview {
-        Ok(o) => {
-            let mut s = state.borrow_mut();
-            (s.overview, s.failed) = (Some(Rc::new(o)), None);
+async fn learn(state: Shared<State>, v: View, turn: u32, tab: Tab, panel: Panel) {
+    let result = async {
+        let o = v.ask::<Overview>("/api/admin/overview", &()).await?;
+        let unread = v.ask::<Unread>("/api/admin/unread", &()).await?;
+        let all = if tab == Tab::Watch && panel == Panel::Data {
+            let mut rows = v.ask::<Vec<Held>>("/api/admin/transfers", &()).await?;
+            rows.sort_by(|a, b| b.size.cmp(&a.size).then(b.created.cmp(&a.created)));
+            Some(rows)
+        } else { None };
+        let log = if tab == Tab::Log {
+            Some(v.ask::<Vec<Event>>("/api/admin/log", &LogAsk { before: None, most: EVENTS }).await?)
+        } else { None };
+        Ok((o, unread, all, log))
+    }.await;
+    let mut s = state.borrow_mut();
+    if s.turn != turn { return }
+    s.loading = false;
+    s.checked = net::now();
+    match result {
+        Ok((o, unread, all, log)) => {
+            s.failed = None;
+            s.updated = s.checked;
+            s.unread = unread;
+            s.inventory_current = all.is_some();
+            s.log_current = log.is_some();
+            s.dashboard.update(&o, all.as_deref().unwrap_or_default());
+            s.all = Rc::new(all.unwrap_or_default());
+            if let Some(log) = log {
+                let full = log.len() == EVENTS as usize;
+                let (log, kept) = joined(&s.log, log);
+                s.log = Rc::new(log);
+                if !kept { s.older = full; }
+            }
+            s.overview = Some(Rc::new(o));
         }
         Err(no) => {
-            state.borrow_mut().failed = Some(no);
-            // (To who is no admin, or signed in no longer, the server only says that this isn't there.)
-            return v.me_again();
+            s.failed = Some(no);
+            v.me_again();
         }
-    }
-    v.repaint();
-    let all = v.ask::<Vec<Held>>("/api/admin/transfers", &()).await;
-    let log = v.ask::<Vec<Event>>("/api/admin/log", &LogAsk { before: None, most: EVENTS }).await;
-    let unread = v.ask::<Unread>("/api/admin/unread", &()).await;
-    if !ours(&state) {
-        return;
-    }
-    let mut s = state.borrow_mut();
-    match (all, log, unread) {
-        (Ok(mut all), Ok(log), Ok(unread)) => {
-            all.sort_by(|a, b| b.size.cmp(&a.size).then(b.created.cmp(&a.created)));
-            s.all = Rc::new(all);
-            s.unread = unread;
-            let full = log.len() == EVENTS as usize;
-            let (log, kept) = joined(&s.log, log);
-            s.log = Rc::new(log);
-            s.older = if kept { s.older } else { full };
-        }
-        (Err(no), _, _) | (_, Err(no), _) | (_, _, Err(no)) => s.failed = Some(no),
     }
     v.repaint();
 }
@@ -630,46 +640,6 @@ impl Admin {
         }
     }
 
-    fn figures(ui: &mut Ui, v: &View, o: &Overview) {
-        let one = |ui: &mut Ui, n: usize| {
-            let (what, value, more) = match n {
-                0 => ("admin.used", v.words.size(o.used), v.words.with("admin.ofDisk", &[&v.words.size(o.disk)])),
-                1 => ("admin.active", o.transfers.to_string(), String::new()),
-                2 => ("admin.going", v.words.size(o.going), String::new()),
-                _ => ("admin.waiting", (o.wishes.len() + o.rooms.len()).to_string(), String::new()),
-            };
-            pad(ui, 22.0, 18.0, |ui| {
-                fine(ui, v.t(what));
-                ui.add_space(2.0);
-                let mut job = LayoutJob::default();
-                let letters = |font: FontId, color| TextFormat { font_id: font, color, line_height: Some(36.0), valign: Align::Center, ..Default::default() };
-                job.append(&value, 0.0, letters(bold(30.0), pal().deep));
-                if !more.is_empty() {
-                    job.append(&format!(" {more}"), 4.0, letters(font(USUAL), pal().soft));
-                }
-                ui.add(egui::Label::new(job).wrap());
-                if n == 0 {
-                    ui.add_space(10.0);
-                    bar(ui, o.used as f32 / o.disk.max(1) as f32, full(o) >= o.limits.warn_at.into());
-                }
-            });
-        };
-        let edge = |ui: &Ui, all: Rect, x: f32| {
-            ui.painter().vline(all.min.x + (all.width() * x).round(), all.y_range().shrink(1.0), Stroke::new(1.0, pal().part_line));
-        };
-        sheet(ui, |ui| {
-            if narrow(ui) {
-                for n in [0, 2] {
-                    let all = beside(ui, 0.0, &[1.0, 1.0], |ui, side| one(ui, n + side));
-                    edge(ui, all, 0.5);
-                }
-            } else {
-                let all = beside(ui, 0.0, &[1.5, 1.0, 1.0, 1.0], one);
-                [1.5, 2.5, 3.5].iter().for_each(|x| edge(ui, all, x / 4.5));
-            }
-        });
-    }
-
     fn storage(ui: &mut Ui, v: &View, s: &mut State, o: &Overview) {
         let span = if s.year { 366 } else { 30 };
         let first = o.days.last().map_or(0, |d| d.0.saturating_sub((span - 1) * DAY));
@@ -729,8 +699,9 @@ impl Admin {
             if folded {
                 s.transfers = if open { None } else { Some(MANY) };
                 s.find.clear();
+                s.dashboard.filter = None;
             }
-            let fits: Vec<&Held> = all.iter().filter(|h| if open { found(h, &s.find) } else { h.size > 0 }).collect();
+            let fits: Vec<&Held> = all.iter().filter(|h| s.dashboard.matches(h)).filter(|h| if open { found(h, &s.find) } else { h.size > 0 }).collect();
             if fits.is_empty() {
                 return nothing(ui, v.t(if open && !all.is_empty() { "admin.nothingFound" } else { "admin.noTransfers" }));
             }
@@ -1292,7 +1263,15 @@ impl Screen for Admin {
             }
             ui.add_space(12.0);
         }
-        let Some(o) = s.overview.clone() else { return };
+        let Some(o) = s.overview.clone() else {
+            if s.loading {
+                fine(ui, v.t("admin.loading"));
+            } else if monitoring::due(ui, s.checked) {
+                drop(guard);
+                self.ask(v);
+            }
+            return;
+        };
         let above = ui.cursor().min.y;
         Self::to_know(ui, v, s, &o);
         if ui.cursor().min.y > above {
@@ -1303,19 +1282,10 @@ impl Screen for Admin {
         let all = [(Tab::Watch, v.t("admin.tabWatch").into()), (Tab::People, v.t("admin.tabPeople").into()), (Tab::Wishes, wishes), (Tab::Settings, v.t("admin.tabSettings").into()), (Tab::Maintenance, v.t("admin.tabMaintenance").into()), (Tab::Log, v.t("admin.tabLog").into())];
         let changed = tabs(ui, &mut s.tab, &all);
         ui.add_space(16.0);
+        let mut refresh = false;
         match s.tab {
             Tab::Watch => {
-                Self::figures(ui, v, &o);
-                ui.add_space(16.0);
-                if narrow(ui) {
-                    Self::storage(ui, v, s, &o);
-                    ui.add_space(16.0);
-                    Self::most(ui, v, s, &o);
-                } else {
-                    beside(ui, 16.0, &[1.9, 1.0], |ui, n| if n == 0 { Self::storage(ui, v, s, &o) } else { Self::most(ui, v, s, &o) });
-                }
-                ui.add_space(16.0);
-                Self::transfers(ui, v, s);
+                refresh = monitoring::show(ui, v, s, &o);
             }
             Tab::People => self.people(ui, v, s, &o),
             Tab::Wishes if narrow(ui) => {
@@ -1326,9 +1296,19 @@ impl Screen for Admin {
             Tab::Wishes => drop(beside(ui, 16.0, &[1.0, 1.0], |ui, n| if n == 0 { self.rooms(ui, v, s, &o) } else { self.wishes(ui, v, s, &o) })),
             Tab::Settings => self.settings(ui, v, s, &o),
             Tab::Maintenance => self.maintenance(ui, v, &mut s.maintenance, changed),
-            Tab::Log => self.log(ui, v, s),
+            Tab::Log if s.log_current => self.log(ui, v, s),
+            Tab::Log => {
+                if s.failed.is_none() {
+                    fine(ui, v.t("admin.loading"));
+                    refresh = true;
+                }
+            }
         }
         self.delete(ui, v, s);
+        if refresh && !s.loading && s.deleting.is_none() {
+            drop(guard);
+            self.ask(v);
+        }
     }
 
     fn unsaved(&self) -> bool {
@@ -1367,13 +1347,13 @@ mod tests {
 
     fn page(o: Overview) -> Admin {
         let maintenance = Maintenance { schedule: Some(Ok(Schedule { now: net::now(), notice: None })), checked: net::now(), busy: false };
-        let s = State { overview: Some(Rc::new(o)), maintenance, ..Default::default() };
+        let s = State { overview: Some(Rc::new(o)), checked: net::now(), updated: net::now(), inventory_current: true, log_current: true, maintenance, ..Default::default() };
         Admin { state: Shared::new(s.into()) }
     }
 
     fn empty() -> Overview {
         let limits = Limits { longest: 604_800, per_person: None, warn_at: 80, remove_old: true, double_after: Some(600) };
-        Overview { used: 0, disk: 50 << 30, free: 40 << 30, transfers: 0, going: 0, days: vec![(net::now() / DAY * DAY, 0)], wishes: vec![], rooms: vec![], people: vec![], limits, mail: None }
+        Overview { signed_in: None, activity: None, used: 0, disk: 50 << 30, free: 40 << 30, transfers: 0, going: 0, days: vec![(net::now() / DAY * DAY, 0)], wishes: vec![], rooms: vec![], people: vec![], limits, mail: None }
     }
 
     fn busy() -> Admin {
@@ -1382,6 +1362,10 @@ mod tests {
         let room = |n: u64| RoomWished { id: format!("r{n}"), name: if n == 0 { LONG.into() } else { "Noor Bakker".into() }, used: 9 << 30, most: Some(10 << 30), wants: 20 << 30, reason: if n == 0 { LONG.repeat(2) } else { String::new() }, by_itself: (n == 1).then(|| net::now() + 60) };
         let person = |n: u64| PersonUse { usernames: vec![format!("user{n}"), format!("second{n}")], legacy_used: 0, id: format!("p{n}"), most: Some(100 << 30), own: n.is_multiple_of(3), name: format!("Persoon {n}"), email: format!("een.heel.lang.adres.van.persoon.{n}@afdeling.example.nl"), transfers: 1000, used: (200 - n) << 29 };
         let a = page(Overview {
+            signed_in: Some(12),
+            activity: Some(Activity { at: net::now(), days: 30, hours: (0..720).map(|h| {
+                ((net::now() / HOUR - h) * HOUR, Actions { sign_ins: h % 11, shares: h % 19, reads: h % 27 })
+            }).collect() }),
             used: 45 << 30,
             free: 3 << 30,
             transfers: 148,
@@ -1400,6 +1384,9 @@ mod tests {
                 start: net::now() + HOUR, end: net::now() + DAY, message: LONG.repeat(3),
             }) }));
             s.all = Rc::new((0..120).map(held).collect());
+            let o = s.overview.clone().unwrap();
+            let rows = s.all.clone();
+            s.dashboard.update(&o, &rows);
             s.log = Rc::new((1..=200).rev().map(event).collect());
             s.older = true;
         }
@@ -1414,10 +1401,16 @@ mod tests {
 
     /// What all parts say together.
     fn all_seen(a: &mut Admin, lang: Lang, wide: f32) -> String {
-        TABS.map(|tab| {
+        let mut views = Vec::new();
+        for panel in [Panel::Overview, Panel::Users, Panel::Data] {
+            a.state.borrow_mut().panel = panel;
+            views.push(seen(a, lang, wide));
+        }
+        views.extend(TABS.map(|tab| {
             a.state.borrow_mut().tab = tab;
             seen(a, lang, wide)
-        }).join("\n")
+        }));
+        views.join("\n")
     }
 
     /// Presses the first of these words that are on the page, and gives what is there after it.
@@ -1448,7 +1441,8 @@ mod tests {
                     s.form = Some(Form { pressed: true, percent: "x".into(), gb: "x".into(), ..Form::new(&Words::new(lang), &empty().limits) });
                 }
                 for a in [&mut page(empty()), &mut busy(), &mut open] {
-                    for tab in TABS {
+                    for (tab, panel) in TABS.map(|t| (t, Panel::Overview)).into_iter().chain([(Tab::Watch, Panel::Users), (Tab::Watch, Panel::Data)]) {
+                        a.state.borrow_mut().panel = panel;
                         a.state.borrow_mut().tab = tab;
                         let drawn = alone(&Context::default(), lang, wide, a, vec![]);
                         assert!(drawn.len() > 10, "{tab:?}");
@@ -1461,6 +1455,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn data_filters_inventory_and_refresh_keeps_the_selection() {
+        let (ctx, mut a) = (Context::default(), busy());
+        press(&ctx, &mut a, 1132.0, "Gegevens");
+        assert!(a.state.borrow().panel == Panel::Data);
+        let said = press(&ctx, &mut a, 1132.0, "Binnen 24 uur");
+        assert!(said.contains("Foto's 2") && !said.contains("Foto's 30"), "{said}");
+        assert!(press(&ctx, &mut a, 1132.0, "Filter wissen").contains("Foto's 30"));
+        {
+            let mut s = a.state.borrow_mut();
+            s.find = "persoon 30".into();
+            s.checked -= 29;
+        }
+        seen(&mut a, Lang::Nl, 1132.0);
+        assert!(!a.state.borrow().loading);
+        a.state.borrow_mut().checked -= 1;
+        seen(&mut a, Lang::Nl, 1132.0);
+        seen(&mut a, Lang::Nl, 1132.0);
+        let s = a.state.borrow();
+        assert!(s.loading && s.turn == 1 && s.panel == Panel::Data && s.find == "persoon 30");
+    }
+
+    #[test]
+    fn activity_periods_and_manual_refresh() {
+        let (ctx, mut a) = (Context::default(), busy());
+        press(&ctx, &mut a, 1132.0, "Gebruikers");
+        assert!(seen(&mut a, Lang::Nl, 1132.0).contains("Drukste moment"));
+        press(&ctx, &mut a, 1132.0, "30 dagen");
+        press(&ctx, &mut a, 1132.0, "Vernieuwen");
+        assert!(a.state.borrow().loading);
+        let mut a = busy();
+        a.state.borrow_mut().tab = Tab::Settings;
+        a.state.borrow_mut().checked -= 31;
+        seen(&mut a, Lang::Nl, 1132.0);
+        assert!(!a.state.borrow().loading);
     }
 
     #[test]
@@ -1525,6 +1556,7 @@ mod tests {
     #[test]
     fn deleting_asks_first_and_names_what_goes() {
         let (ctx, mut a) = (Context::default(), busy());
+        a.state.borrow_mut().panel = Panel::Data;
         // (The first line is that with the long name.)
         let said = press(&ctx, &mut a, 1132.0, "Verwijderen");
         assert!(said.contains("Transfer verwijderen?") && said.contains(&format!("\"{LONG}\" van Persoon 0 (0 bestanden, 100 GB)")), "{said}");
@@ -1538,6 +1570,7 @@ mod tests {
     #[test]
     fn everything_and_what_is_looked_for() {
         let (ctx, mut a) = (Context::default(), busy());
+        a.state.borrow_mut().panel = Panel::Data;
         assert!(!seen(&mut a, Lang::Nl, 1132.0).contains("Foto's 30"));
         assert!(press(&ctx, &mut a, 1132.0, "Alle transfers").contains("Foto's 30"));
         a.state.borrow_mut().find = "persoon FOTO 118".into();
@@ -1550,7 +1583,7 @@ mod tests {
     #[test]
     fn a_person_is_found_and_gets_a_limit() {
         let (ctx, mut a) = (Context::default(), busy());
-        assert!(press(&ctx, &mut a, 1132.0, "Gebruikers").contains("Persoon 0"));
+        assert!(press(&ctx, &mut a, 1132.0, "Gebruikersbeheer").contains("Persoon 0"));
         a.state.borrow_mut().find_person = "PERSOON 59".into();
         let said = press(&ctx, &mut a, 1132.0, "Aanpassen");
         assert!(said.contains("Persoon 59") && !said.contains("Persoon 5\n"), "{said}");

@@ -137,7 +137,18 @@ profile used to edit the quota. `usernames` lists the short directory logins. `t
 include transfers on earlier linked profiles. Subtract `legacy_used` from `used` to compare against
 the primary quota. Older servers omit both new fields.
 
-They see names, sizes and dates, never what is in a file or a text.
+The optional `signed_in` count groups unexpired server sessions by linked profile, including
+multiple devices. It does not indicate who is currently interacting with the page.
+The optional `activity` object gives server time `at`, the window in `days` (up to 30,
+limited by log retention), and nonempty `hours` as pairs of Unix hour start and counts.
+`sign_ins` counts sign-in events, `shares` counts sends, requests and replies, and `reads`
+counts downloads and text views. These totals include recorded guest activity. The browser
+groups the hours by local weekday and hour, including the current partial day.
+
+Monitoring refreshes every 30 seconds while visible. Only Data requests the transfer list,
+and only the log tab requests individual audit events.
+
+Admins see names, sizes and dates, never what is in a file or a text.
 
 | Route | Takes | Gives |
 | --- | --- | --- |

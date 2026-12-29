@@ -464,6 +464,11 @@ fn yes() -> bool {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Overview {
+    /// Distinct profiles with at least one unexpired server session.
+    #[serde(default)]
+    pub signed_in: Option<usize>,
+    #[serde(default)]
+    pub activity: Option<Activity>,
     pub used: u64,
     pub disk: u64,
     pub free: u64,
@@ -481,6 +486,24 @@ pub struct Overview {
     /// None: this server has no mail server.
     #[serde(default)]
     pub mail: Option<MailRules>,
+}
+
+/// Counts from the retained audit log. No identities or transfer titles are needed.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Activity {
+    pub at: u64,
+    pub days: u64,
+    /// Start of each nonempty UTC hour and its event counts, oldest first.
+    pub hours: Vec<(u64, Actions)>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct Actions {
+    pub sign_ins: u64,
+    /// Sent, requested or received through a request.
+    pub shares: u64,
+    /// File downloads and text reads, including guests.
+    pub reads: u64,
 }
 
 /// Transfers on the disk that the server found at its start and can do nothing with: they are in none of the figures.

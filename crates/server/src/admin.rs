@@ -143,6 +143,10 @@ fn overview(app: &App) -> Result<Answer, Why> {
     Ok(json(
         200,
         &Overview {
+            signed_in: Some(app.sessions.signed_in(t, &primary)),
+            activity: app.log.activity(t, app.settings.log_days).map_err(|e| {
+                warning!("activity counts unavailable: {}", e.kind());
+            }).ok(),
             used,
             disk,
             free,

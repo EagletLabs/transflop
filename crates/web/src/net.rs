@@ -346,6 +346,16 @@ mod browser {
         Some(bytes)
     }
 
+    pub fn visible() -> bool {
+        web_sys::window().and_then(|w| w.document()).is_some_and(|d| !d.hidden())
+    }
+
+    /// The local clock at the start of an activity bucket, including daylight saving.
+    pub fn local_clock(at: u64) -> u64 {
+        let date = js_sys::Date::new(&((at as f64 * 1000.0).into()));
+        at.saturating_add_signed(-(date.get_timezone_offset() as i64) * 60)
+    }
+
     /// Seconds since 1970, by this computer's clock.
     pub fn now() -> u64 {
         (js_sys::Date::now() / 1000.0) as u64
@@ -441,6 +451,8 @@ mod nowhere {
     pub fn random(_: usize) -> Option<Vec<u8>> {
         None
     }
+    pub fn visible() -> bool { true }
+    pub fn local_clock(at: u64) -> u64 { at }
     pub fn now() -> u64 {
         1_798_119_600
     }
