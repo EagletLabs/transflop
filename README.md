@@ -1,8 +1,8 @@
-<p align="center"><a href="https://eagletlabs.github.io/transflop/"><img src="docs/images/transflop.png" width="96" height="96" alt=""></a></p>
+<p align="center"><a href="https://transflop.eaglet.nl/"><img src="docs/images/transflop.png" width="96" height="96" alt=""></a></p>
 <h1 align="center">Transflop</h1>
 <p align="center">
-  <a href="https://eagletlabs.github.io/transflop/">Project site</a> ·
-  <a href="https://eagletlabs.github.io/transflop/#tour">Product tour</a> ·
+  <a href="https://transflop.eaglet.nl/">Project site</a> ·
+  <a href="https://transflop.eaglet.nl/#tour">Product tour</a> ·
   <a href="#trying-it">Quick start</a>
 </p>
 
