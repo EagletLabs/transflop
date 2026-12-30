@@ -422,8 +422,39 @@ impl Mine {
         Mine { state }
     }
 
-    fn unpublished(&self, ui: &mut Ui, v: &View, s: &mut State) {
+    #[cfg(test)]
+    pub fn with_drafts(drafts: Vec<UploadDraft>) -> Self {
+        let state = State { drafts, checked: net::now(), ..State::default() };
+        Self { state: Shared::new(state.into()) }
+    }
+
+    pub fn reviewing(&self) -> bool {
+        self.state.borrow().review.is_some()
+    }
+
+    pub fn review_on_send(&self, ui: &mut Ui, v: &View) {
+        self.review(ui, v, &mut self.state.borrow_mut(), "screens.backToSend");
+    }
+
+    pub fn drafts_on_send(&self, ui: &mut Ui, v: &View, current: Option<&str>) {
+        let mut s = self.state.borrow_mut();
+        // The upload form above already owns this draft and its unsaved settings.
+        s.drafts.retain(|d| Some(d.id.as_str()) != current);
+        self.unpublished(ui, v, &mut s);
+    }
+
+    fn unpublished(&self, ui: &mut Ui, v: &View, s: &mut State) -> bool {
         let now = net::now();
+        let before = s.drafts.len();
+        s.drafts.retain(|d| d.delete_at > now && !d.files.is_empty());
+        if s.drafts.len() < before {
+            v.me_again();
+        }
+        let Some(next) = s.drafts.iter().map(|d| d.delete_at).min() else {
+            s.discarding = None;
+            return false;
+        };
+        ui.add_space(24.0);
         let mut refresh = false;
         sheet(ui, |ui| {
             sheet_head(ui, v.t("screens.drafts"), "", |ui| {
@@ -443,7 +474,7 @@ impl Mine {
                     part: (!complete).then(|| draft.arrived as f32 / bytes.max(1) as f32),
                 };
                 row.show(ui, |ui| {
-                    if (complete || here) && Button::new(v.t("screens.resumeDraft")).small().blue().on(!s.busy && draft.delete_at > now).show(ui).clicked() {
+                    if (complete || here) && Button::new(v.t("screens.resumeDraft")).small().blue().on(!s.busy).show(ui).clicked() {
                         if here {
                             v.go(Route::Send);
                         } else {
@@ -479,10 +510,11 @@ impl Mine {
             s.checked = now;
             net::spawn(load(self.state.clone(), v.clone()));
         }
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs((next - now).min(30)));
+        true
     }
 
-    fn review(&self, ui: &mut Ui, v: &View, s: &mut State) {
+    fn review(&self, ui: &mut Ui, v: &View, s: &mut State, back_key: &str) {
         let Some(review) = &mut s.review else { return };
         let draft = &review.draft;
         let mut back = false;
@@ -499,12 +531,12 @@ impl Mine {
             middle(ui, 940.0, |ui| {
                 headed(ui, v.t("send.ready"), v.t("send.readyMore"));
                 ui.add_space(18.0);
-                crate::link::show(ui, v, &ready, |ui| back = Button::new(v.t("screens.backToMine")).show(ui).clicked());
+                crate::link::show(ui, v, &ready, |ui| back = Button::new(v.t(back_key)).show(ui).clicked());
             });
         } else {
             let left = |ui: &mut Ui| {
                 if !s.busy {
-                    back = link(ui, v.t("screens.backToMine"), USUAL).clicked();
+                    back = link(ui, v.t(back_key), USUAL).clicked();
                 }
                 ui.add_space(12.0);
                 headed(ui, v.t("screens.resumeDraft"), v.t("screens.reviewDraft"));
@@ -974,7 +1006,7 @@ impl Screen for Mine {
         let mut guard = self.state.borrow_mut();
         let s = &mut *guard;
         if s.review.is_some() {
-            return self.review(ui, v, s);
+            return self.review(ui, v, s, "screens.backToMine");
         }
         if s.changing.is_some() {
             return self.change(ui, v, s);
@@ -1001,12 +1033,11 @@ impl Screen for Mine {
             wrong(ui, v.said(no));
             ui.add_space(20.0);
         }
-        if let Some(me) = v.me.clone().filter(|_| s.all.is_some()) {
-            self.storage(ui, v, s, &me);
-            ui.add_space(24.0);
+        let storage = v.me.as_ref().filter(|_| s.all.is_some());
+        if let Some(me) = storage {
+            self.storage(ui, v, s, me);
         }
-        if !s.drafts.is_empty() {
-            self.unpublished(ui, v, s);
+        if self.unpublished(ui, v, s) || storage.is_some() {
             ui.add_space(24.0);
         }
         match &s.all {
