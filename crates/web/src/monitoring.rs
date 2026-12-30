@@ -463,7 +463,7 @@ fn heatmap(ui: &mut Ui, v: &View, period: &Period, metric: &mut usize) {
 impl Filter {
     fn key(self) -> &'static str {
         match self {
-            Self::Kind(i) => ["admin.fileCount", "admin.isReceived", "admin.isText", "admin.isRequest"][i],
+            Self::Kind(i) => ["admin.transfers", "admin.isReceived", "admin.isText", "admin.isRequest"][i],
             Self::Expiry(i) => ["admin.nextDay", "admin.nextWeek", "admin.nextMonth", "admin.later", "admin.inProgress"][i],
         }
     }

@@ -25,7 +25,7 @@
  "admin.fileCount": "Files",
  "admin.inProgress": "Unfinished",
  "admin.mix": "Transfer types",
- "admin.mixHelp": "Bars show transfer counts. File requests contain no files. Replies appear under Received. Read notes no longer take up space.",
+ "admin.mixHelp": "Bars show counts. Files shared directly appear under Transfers. File requests contain no files. Uploads through a request appear under Received. Read notes no longer take up space.",
  "admin.expiry": "Time to expiry",
  "admin.clearFilter": "Clear filter",
  "admin.disk": "Disk usage",

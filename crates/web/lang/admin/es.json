@@ -25,7 +25,7 @@
  "admin.fileCount": "Archivos",
  "admin.inProgress": "Sin finalizar",
  "admin.mix": "Tipos de transferencia",
- "admin.mixHelp": "Las barras indican el número de transferencias. Las solicitudes no contienen archivos. Las respuestas aparecen en Recibidos. Las notas leídas ya no ocupan espacio.",
+ "admin.mixHelp": "Las barras muestran el total por tipo. Transferencias agrupa los archivos compartidos directamente. Las solicitudes no contienen archivos. Los archivos enviados en respuesta aparecen en Recibidos. Las notas leídas ya no ocupan espacio.",
  "admin.expiry": "Tiempo hasta caducar",
  "admin.clearFilter": "Quitar filtro",
  "admin.disk": "Uso del disco",
