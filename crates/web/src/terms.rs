@@ -286,7 +286,11 @@ impl Form {
                 ui.add_space(18.0);
                 self.with_password(ui, v, id);
                 ui.add_space(18.0);
-                encrypted(ui, v.t("encrypted"), v.t("encryptedMore"));
+                if v.me.is_none() {
+                    encrypted(ui, v.t("anonymousEncrypted"), v.t("anonymousEncryptedMore"));
+                } else {
+                    encrypted(ui, v.t("encrypted"), v.t("encryptedMore"));
+                }
             });
             perforation(ui);
             let mut go = false;

@@ -54,6 +54,8 @@
  "signedIn": "Angemeldet",
  "anonymous": "Anonym",
  "anonymousTotal": "Anonyme Uploads (einschließlich Entwürfe) · %% · %%",
+ "anonymousEncrypted": "Verschlüsselte Speicherung",
+ "anonymousEncryptedMore": "Der Server verschlüsselt jede Datei beim Empfang und kann sie für alle entschlüsseln, die den Link öffnen dürfen.",
  "anonymousHint": "Sie laden Dateien ohne Anmeldung hoch. Lassen Sie diese Seite offen, bis Sie einen Link haben. Uploads ohne Link werden nach 10 Minuten ohne Verbindung gelöscht.",
  "anonymousReady": "Kopieren Sie den Link jetzt. Ohne Konto können Sie ihn später weder wiederfinden noch ändern oder deaktivieren.",
  "byName": "Nach Name",

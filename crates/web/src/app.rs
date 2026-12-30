@@ -853,6 +853,7 @@ pub mod tests {
             assert_eq!(words.contains("By name"), signed);
             assert_eq!(words.contains("My transfers"), signed);
             assert_eq!(words.contains("10 minutes"), !signed);
+            assert_eq!(words.contains("Encrypted storage"), !signed);
         }
     }
 

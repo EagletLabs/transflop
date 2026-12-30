@@ -54,6 +54,8 @@
  "signedIn": "Ingelogd",
  "anonymous": "Anoniem",
  "anonymousTotal": "Anonieme uploads (ook zonder link) · %% · %%",
+ "anonymousEncrypted": "Versleutelde opslag",
+ "anonymousEncryptedMore": "De server versleutelt elk bestand bij ontvangst en kan het ontsleutelen voor wie de link mag openen.",
  "anonymousHint": "U uploadt zonder in te loggen. Houd deze pagina open tot u een link hebt. Na 10 minuten zonder verbinding worden uploads zonder link verwijderd.",
  "anonymousReady": "Kopieer de link nu. Zonder account kunt u de link later niet terugvinden, wijzigen of stoppen.",
  "byName": "Op naam",

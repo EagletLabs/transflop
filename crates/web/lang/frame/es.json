@@ -54,6 +54,8 @@
  "signedIn": "Sesión iniciada",
  "anonymous": "Anónimo",
  "anonymousTotal": "Envíos anónimos (incluidos los borradores) · %% · %%",
+ "anonymousEncrypted": "Almacenamiento cifrado",
+ "anonymousEncryptedMore": "El servidor cifra cada archivo al recibirlo y puede descifrarlo para quienes tengan permiso para abrir el enlace.",
  "anonymousHint": "Está subiendo archivos sin iniciar sesión. Mantenga esta página abierta hasta obtener el enlace. Los envíos sin enlace se eliminan tras 10 minutos sin conexión.",
  "anonymousReady": "Copie el enlace ahora. Sin una cuenta no podrá recuperarlo, modificarlo ni desactivarlo más adelante.",
  "byName": "Por nombre",
