@@ -1458,6 +1458,31 @@ mod tests {
     }
 
     #[test]
+    fn requests_count_separately_from_their_replies() {
+        let mut a = page(empty());
+        {
+            let mut s = a.state.borrow_mut();
+            s.panel = Panel::Data;
+            let rows = vec![
+                Held { what: What::Files, size: 31, ..held(0) },
+                Held { what: What::Received, size: 17, ..held(6) },
+                Held { what: What::Text, size: 0, ..held(2) },
+                Held { what: What::Text, size: 5, ..held(3) },
+                Held { what: What::Request, size: 0, files: 0, title: "Vraag".into(), ..held(4) },
+            ];
+            s.dashboard.update(&empty(), &rows);
+            s.all = Rc::new(rows);
+        }
+        let said = seen(&mut a, Lang::Nl, 1132.0);
+        for value in ["1  ·  31 B", "1  ·  17 B", "2  ·  5 B"] {
+            assert!(said.contains(value), "{said}");
+        }
+        assert!(!said.contains("1  ·  0 B"), "{said}");
+        let filtered = press(&Context::default(), &mut a, 1132.0, "Bestandsverzoek");
+        assert!(filtered.contains("Vraag") && !filtered.contains("Foto's 6"), "{filtered}");
+    }
+
+    #[test]
     fn data_filters_inventory_and_refresh_keeps_the_selection() {
         let (ctx, mut a) = (Context::default(), busy());
         press(&ctx, &mut a, 1132.0, "Gegevens");

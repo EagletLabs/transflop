@@ -25,6 +25,7 @@
  "admin.fileCount": "Bestanden",
  "admin.inProgress": "Onvoltooid",
  "admin.mix": "Soorten transfers",
+ "admin.mixHelp": "De balken tonen het aantal transfers. Bestandsverzoeken hebben zelf geen bestanden. Antwoorden staan bij Ontvangen. Gelezen notities nemen geen ruimte meer in.",
  "admin.expiry": "Tijd tot verval",
  "admin.clearFilter": "Filter wissen",
  "admin.disk": "Schijfgebruik",

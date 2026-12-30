@@ -25,6 +25,7 @@
  "admin.fileCount": "Dateien",
  "admin.inProgress": "Unfertig",
  "admin.mix": "Transferarten",
+ "admin.mixHelp": "Die Balken zeigen die Anzahl der Transfers. Dateianfragen enthalten keine Dateien. Antworten stehen unter Empfangen. Gelesene Notizen belegen keinen Speicherplatz mehr.",
  "admin.expiry": "Bis zum Ablauf",
  "admin.clearFilter": "Filter löschen",
  "admin.disk": "Festplattenbelegung",
