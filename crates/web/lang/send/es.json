@@ -32,6 +32,7 @@
  "send.noteHint": "Nota para el destinatario",
  "send.tooBig": "El archivo es demasiado grande. Máximo por archivo: %%.",
  "send.tooBigIn": "%% es demasiado grande. Máximo por archivo: %%.",
+ "send.sessionTooBig": "Esta subida superaría el límite de %% para las subidas anónimas en esta sesión del navegador. Seleccione menos archivos o inicie sesión.",
  "send.allTooBig": "La transferencia supera el límite de %%. Quite archivos para continuar.",
  "send.tooMany": "Ha elegido %% archivos más. El límite es de %% por transferencia. No se añadió nada. Comprímalos primero en un ZIP.",
  "send.changed": "El archivo se modificó o movió después de seleccionarlo.",

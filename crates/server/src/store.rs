@@ -70,6 +70,9 @@ pub struct Note {
     pub password: Option<String>,
     /// SHA-256 of the word its sender has; empty: nobody has one.
     token: String,
+    /// Quota only. Never grants access to a draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guest: Option<String>,
     pub finished: bool,
     /// Files can be added, by who has the word.
     open: bool,
@@ -127,6 +130,7 @@ pub struct Decided {
 pub struct Most {
     pub file: Option<u64>,
     pub transfer: Option<u64>,
+    pub session: Option<u64>,
 }
 
 pub struct Finished {
@@ -324,6 +328,8 @@ pub struct Store {
     keys: Arc<Keys>,
     min_free: u64,
     anonymous_uploads: bool,
+    /// Cookie digest -> (declared bytes accepted, expiry). Updated under the anonymous owner's turn.
+    guests: Mutex<HashMap<String, (u64, u64)>>,
     policy: Mutex<Policy>,
     all: Mutex<HashMap<String, Arc<Transfer>>>,
     /// Each person's: what counts towards their storage, and which key is theirs, changes one at a time.
@@ -607,7 +613,7 @@ impl Store {
             let id = t.note().id;
             all.insert(id, Arc::new(t));
         }
-        let s = Store { dir, limits_at, keys, min_free, anonymous_uploads, policy: Mutex::new(limits), all: Mutex::new(all), turns: Default::default(), old: Mutex::new(old), unread };
+        let s = Store { dir, limits_at, keys, min_free, anonymous_uploads, guests: Default::default(), policy: Mutex::new(limits), all: Mutex::new(all), turns: Default::default(), old: Mutex::new(old), unread };
         s.remove_rest();
         if again && s.limits_at.exists() {
             s.save_policy(&lock(&s.policy)).map_err(|e| format!("{} can't be written: {e}", s.limits_at.display()))?;
@@ -719,6 +725,7 @@ impl Store {
             who: Who::Anyone,
             password: None,
             token: String::new(),
+            guest: None,
             finished: false,
             open: false,
             files: Vec::new(),
@@ -753,11 +760,15 @@ impl Store {
 
     /// An empty transfer. Gives its id and its sender's word.
     pub fn draft(&self, people: &People, owner: &str) -> Result<(String, String), Why> {
+        self.start_draft(people, owner, None)
+    }
+
+    pub fn start_draft(&self, people: &People, owner: &str, guest: Option<String>) -> Result<(String, String), Why> {
         let turn = self.turn(owner);
         let _turn = lock(&turn);
         let p = people.get(owner).ok_or(Why::Failed)?;
         let token = word(32);
-        let note = Note { token: digest(&token), open: true, ..Self::blank(owner, p.key_made, What::Files) };
+        let note = Note { guest, token: digest(&token), open: true, ..Self::blank(owner, p.key_made, What::Files) };
         let id = note.id.clone();
         self.make(note, "", |_| Ok(()))?;
         Ok((id, token))
@@ -910,6 +921,16 @@ impl Store {
         if most.transfer.is_some_and(|m| before.size().saturating_add(more) > m) {
             return Err(Why::TransferTooBig);
         }
+        // Check and charge within the same owner turn, even across different drafts.
+        // Drafts from before the cap was enabled have no cookie binding.
+        let charge = if let (ANONYMOUS, Some(limit)) = (owner.as_str(), most.session) {
+            let guest = before.guest.as_ref().ok_or(Why::Gone)?;
+            let used = lock(&self.guests).get(guest).filter(|(_, until)| *until > now()).map_or(0, |&(n, _)| n);
+            let total = used.checked_add(more).filter(|&n| n <= limit).ok_or(Why::AnonymousSessionTooBig)?;
+            Some((guest.clone(), total))
+        } else {
+            None
+        };
         // (What others send counts as it arrives; this only says at once that it will never fit.)
         self.fits(people, &owner, more)?;
         self.text_fits(&before, new.iter().map(|f| (f.name.len() + f.path.len() + f.kind.len() + f.comment.len()) as u64 + 300).sum())?;
@@ -936,6 +957,9 @@ impl Store {
             t.touch();
             Ok(())
         })?;
+        if let Some((guest, total)) = charge {
+            lock(&self.guests).insert(guest, (total, now() + crate::sessions::LONGEST));
+        }
         Ok(keys)
     }
 
@@ -1063,6 +1087,7 @@ impl Store {
                 n.created = now();
             }
             (n.finished, n.open) = (true, false);
+            n.guest = None;
             for (key, words) in comments {
                 if let Some(f) = n.coming.iter_mut().chain(n.files.iter_mut()).find(|f| f.key == *key) {
                     f.comment = clean_comment(words);
@@ -1395,6 +1420,7 @@ impl Store {
 
     /// Removes what has had its time. Gives how many.
     pub fn sweep(&self, now: u64) -> usize {
+        lock(&self.guests).retain(|_, (_, until)| *until > now);
         let mut gone = 0;
         for t in self.everything() {
             if lock(&t.note).personal_draft() {

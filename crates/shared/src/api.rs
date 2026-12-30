@@ -66,6 +66,8 @@ pub const MOST_DOMAINS: usize = 200;
 pub struct Config {
     #[serde(default)]
     pub anonymous_uploads: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_anonymous_session: Option<u64>,
     /// What can be chosen without asking, and what is chosen at first.
     pub keeps: Vec<Keep>,
     pub usual_keep: Keep,

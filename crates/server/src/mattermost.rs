@@ -183,6 +183,7 @@ pub fn blocked(why: Why) {
         Why::WrongPassword => "Incorrect transfer password",
         Why::TooManyTries => "Attempt limit reached",
         Why::FileTooBig => "File size limit exceeded",
+        Why::AnonymousSessionTooBig => "Anonymous session size limit exceeded",
         Why::TransferTooBig => "Transfer size limit exceeded",
         Why::NoRoom => "Insufficient disk space",
         Why::Busy => "Conflicting operation",

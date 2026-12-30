@@ -36,7 +36,7 @@ pub fn no(why: Why) -> Answer {
         Why::Gone => 404,
         Why::PasswordNeeded | Why::WrongPassword | Why::SignIn => 401,
         Why::TooManyTries => 429,
-        Why::FileTooBig | Why::TransferTooBig => 413,
+        Why::FileTooBig | Why::TransferTooBig | Why::AnonymousSessionTooBig => 413,
         Why::NoRoom | Why::OverQuota => 507,
         Why::NotForYou => 403,
         Why::Busy => 409,
@@ -299,6 +299,14 @@ fn draft(req: &mut Request, app: &App) -> Result<Answer, Why> {
                 if app.people.get(owner).is_none() {
                     app.people.came(&Person { id: owner.into(), ..Default::default() }).map_err(|_| Why::Failed)?;
                 }
+                if app.settings.page.max_anonymous_session.is_some() {
+                    const NAME: &str = "transfer_guest";
+                    let guest = app.sessions.word(req, NAME).filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+                        .map(str::to_owned).unwrap_or_else(|| crate::store::word(32));
+                    let (id, token) = app.store.start_draft(&app.people, owner, Some(crate::store::digest(&guest)))?;
+                    return Ok(json(200, &Draft { id, token })
+                        .with_header(app.sessions.cookie(req, NAME, &guest, crate::sessions::LONGEST)));
+                }
                 app.store.draft(&app.people, owner)?
             }
             Err(why) => return Err(why),
@@ -321,7 +329,7 @@ fn files(req: &mut Request, app: &App) -> Result<Answer, Why> {
     let (id, token) = senders(req)?;
     let new: Vec<NewFile> = read(req)?;
     let page = &app.settings.page;
-    Ok(json(200, &app.store.add_files(&app.people, &id, &token, &new, Most { file: page.max_file, transfer: page.max_transfer })?))
+    Ok(json(200, &app.store.add_files(&app.people, &id, &token, &new, Most { file: page.max_file, transfer: page.max_transfer, session: page.max_anonymous_session })?))
 }
 
 fn have(req: &mut Request, app: &App) -> Result<Answer, Why> {

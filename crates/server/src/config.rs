@@ -373,6 +373,12 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         Lang::ALL.into_iter().find(|lang| lang.code().eq_ignore_ascii_case(&code))
             .ok_or("TRANSFER_PINNED_LANGUAGE must be nl, en, de, fr or es")
     }).transpose()?;
+    let anonymous_uploads = yes("ANONYMOUS_UPLOADS")?;
+    let max_anonymous_session = if anonymous_uploads {
+        Some(number("MAX_ANONYMOUS_SESSION_SIZE")?.unwrap_or(10 << 30)).filter(|&n| n != 0)
+    } else {
+        None
+    };
     Ok(Settings {
         pinned_language,
         link_admin,
@@ -380,7 +386,8 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         branding_dir: text("BRANDING_DIR").map(PathBuf::from),
         web: text("WEB").unwrap_or_else(|| "target/web".into()).into(),
         page: Config {
-            anonymous_uploads: yes("ANONYMOUS_UPLOADS")?,
+            anonymous_uploads,
+            max_anonymous_session,
             keeps: retentions,
             usual_keep: default_retention,
             longer,

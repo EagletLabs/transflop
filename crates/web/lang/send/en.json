@@ -32,6 +32,7 @@
  "send.noteHint": "Note for the recipient",
  "send.tooBig": "This file is too large. A file can be %% at most.",
  "send.tooBigIn": "%% is too large. A file can be %% at most.",
+ "send.sessionTooBig": "This upload would exceed the %% anonymous upload limit for this browser session. Choose fewer files or sign in.",
  "send.allTooBig": "Together this is too large. A transfer can be %% at most. Remove something to go on.",
  "send.tooMany": "These are %% more files, and one transfer holds %% at most. Nothing was added. Put them in a zip first.",
  "send.changed": "This file was changed or moved after you chose it.",
