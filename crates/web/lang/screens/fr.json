@@ -87,6 +87,7 @@
  "screens.wrap": "Retour à la ligne",
  "screens.noWrap": "Sans retour à la ligne",
  "screens.noLook": "Impossible d'afficher ce fichier ici.",
+ "screens.backToSend": "Retour à « Envoyer des fichiers »",
  "screens.backToMine": "Retour à « Mes transferts »",
  "screens.sendToo": "Envoyer à votre tour",
  "screens.showTitle": "Ce texte ne peut être lu qu'une fois",

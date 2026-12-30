@@ -90,6 +90,7 @@
  "screens.wrap": "Wrap lines",
  "screens.noWrap": "Don't wrap lines",
  "screens.noLook": "This file can't be shown here.",
+ "screens.backToSend": "Back to Send files",
  "screens.backToMine": "Back to My transfers",
  "screens.sendToo": "Send something yourself",
 

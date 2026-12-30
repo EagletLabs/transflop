@@ -51,6 +51,7 @@ pub struct Ask {
 }
 
 pub struct Send {
+    recovery: Option<crate::mine::Mine>,
     form: Form,
     uploads: Uploads,
     ask: Shared<Ask>,
@@ -249,6 +250,7 @@ pub fn drop_box(ui: &mut Ui, v: &View, title: &str, lead: &str, high: f32) {
 impl Send {
     pub fn new(v: &View) -> Send {
         Send {
+            recovery: None,
             form: Form::new(v, Kind::Send),
             uploads: Uploads::new(None),
             ask: Shared::default(),
@@ -473,17 +475,30 @@ fn adding(ui: &mut Ui, v: &View, form: &Form, uploads: &Uploads, ending: bool) {
 
 impl Screen for Send {
     fn show(&mut self, ui: &mut Ui, v: &View) {
+        if v.me.is_none() {
+            self.recovery = None;
+        }
+        if let Some(mine) = self.recovery.as_ref().filter(|m| !v.session_ended && m.reviewing()) {
+            return mine.review_on_send(ui, v);
+        }
         match self.uploads.stage() {
             Stage::Done(l) => middle(ui, 940.0, |ui| {
                 ui.add_space(if phone(ui) { 0.0 } else { 26.0 });
                 self.done(ui, v, &l);
             }),
-            stage => self.sending(ui, v, matches!(stage, Stage::Ending)),
+            stage => {
+                self.sending(ui, v, matches!(stage, Stage::Ending));
+                if v.me.is_some() && !v.session_ended {
+                    let mine = self.recovery.get_or_insert_with(|| crate::mine::Mine::new(v));
+                    mine.drafts_on_send(ui, v, self.uploads.draft_id().as_deref());
+                }
+            }
         }
     }
 
     fn takes_files(&self) -> bool {
-        self.uploads.takes_files() || matches!(self.uploads.stage(), Stage::Done(_))
+        !self.recovery.as_ref().is_some_and(|m| m.reviewing())
+            && (self.uploads.takes_files() || matches!(self.uploads.stage(), Stage::Done(_)))
     }
 
     fn files(&mut self, v: &View, files: Vec<Picked>) {
@@ -499,12 +514,17 @@ impl Screen for Send {
     }
 
     fn unsaved(&self) -> bool {
-        self.uploads.unsaved() || !self.dropped.is_empty() || !matches!(self.uploads.stage(), Stage::Done(_)) && !self.uploads.is_adding() && self.form.typed()
+        self.recovery.as_ref().is_some_and(Screen::unsaved)
+            || self.uploads.unsaved()
+            || !self.dropped.is_empty()
+            || !matches!(self.uploads.stage(), Stage::Done(_)) && !self.uploads.is_adding() && self.form.typed()
     }
 
     fn again(&mut self, v: &View) {
         if let Stage::Done(l) = self.uploads.stage() {
             net::spawn(learn(v.clone(), self.news.clone(), l.id));
+        } else if let Some(mine) = &mut self.recovery {
+            mine.again(v);
         }
     }
 }
@@ -518,6 +538,63 @@ pub mod tests {
 
     pub fn sending(v: &View, uploads: Uploads) -> Send {
         Send { uploads, ..Send::new(v) }
+    }
+
+    #[test]
+    fn recover_from_the_upload_page() {
+        use crate::app::tests::{painted, pressed};
+        use crate::lang::{Lang, Words};
+        use transflop_shared::api::{FileShown, UploadDraft};
+
+        let draft = |name: &str, delete_at| UploadDraft {
+            id: name.into(), arrived: 42, delete_at,
+            files: vec![FileShown {
+                key: name.into(), name: name.into(), path: String::new(), size: 42,
+                kind: String::new(), comment: String::new(), downloads: 0, last_download: None,
+            }],
+        };
+        let live = draft("backup.zip", net::now() + 6 * 3600);
+        let expired = draft("old.zip", net::now());
+        let make = |v: &View, drafts| Send { recovery: Some(crate::mine::Mine::with_drafts(drafts)), ..Send::new(v) };
+        for lang in Lang::ALL {
+            let w = Words::new(lang);
+            for wide in [360.0, 1400.0] {
+                let page = painted(lang, wide, |ui, v| make(v, vec![live.clone(), expired.clone()]).show(ui, v));
+                assert!(page.contains(w.t("send.createLink")) && page.contains(w.t("screens.drafts")));
+                assert!(page.contains("backup.zip") && !page.contains("old.zip"));
+                assert!(page.contains(w.t("screens.resumeDraft")));
+            }
+        }
+        let w = Words::new(Lang::Nl);
+        let hidden = |drafts: Vec<UploadDraft>, anonymous, ended| {
+            let page = painted(Lang::Nl, 1024.0, |ui, v| {
+                let mut v = v.clone();
+                if anonymous { v.me = None; }
+                v.session_ended = ended;
+                make(&v, drafts.clone()).show(ui, &v);
+            });
+            assert!(!page.contains(w.t("screens.drafts")) && !page.contains("backup.zip"));
+        };
+        hidden(vec![], false, false);
+        hidden(vec![expired], false, false);
+        hidden(vec![live.clone()], true, false);
+        hidden(vec![live.clone()], false, true);
+
+        let current = painted(Lang::Nl, 1024.0, |ui, v| {
+            crate::mine::Mine::with_drafts(vec![live.clone()]).drafts_on_send(ui, v, Some(&live.id));
+        });
+        assert!(!current.contains(w.t("screens.drafts")));
+
+        let mut send = None;
+        pressed(1024.0, &[w.t("screens.resumeDraft")], |ui, v| {
+            send.get_or_insert_with(|| make(v, vec![live.clone()])).show(ui, v);
+        });
+        let mut send = send.unwrap();
+        assert!(!send.takes_files());
+        let review = painted(Lang::Nl, 1024.0, |ui, v| send.show(ui, v));
+        assert!(review.contains(w.t("screens.backToSend")) && review.contains(w.t("send.createLink")));
+        pressed(1024.0, &[w.t("screens.backToSend")], |ui, v| send.show(ui, v));
+        assert!(send.takes_files());
     }
 
     #[test]

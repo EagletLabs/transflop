@@ -201,6 +201,7 @@ pub struct View {
     /// The link that is being mailed: a box over the page.
     pub letter: Shared<Option<crate::mail::Letter>>,
     pub sending: Option<String>,
+    pub session_ended: bool,
     wishes: Shared<Vec<Wish>>,
 }
 
@@ -404,7 +405,7 @@ impl TransferApp {
 
     fn at(ctx: &Context, lang: Lang, origin: &str, route: Route) -> TransferApp {
         theme::dress(ctx);
-        let view = View { words: Rc::new(Words::new(lang)), me: None, config: Rc::new(no_config()), origin: origin.into(), ctx: ctx.clone(), letter: Shared::default(), sending: None, wishes: Shared::default() };
+        let view = View { words: Rc::new(Words::new(lang)), me: None, config: Rc::new(no_config()), origin: origin.into(), ctx: ctx.clone(), letter: Shared::default(), sending: None, session_ended: false, wishes: Shared::default() };
         TransferApp {
             pics: Pictures::default(),
             view,
@@ -578,6 +579,7 @@ impl TransferApp {
         let wishes = std::mem::take(&mut *self.view.wishes.borrow_mut());
         wishes.into_iter().for_each(|w| self.fulfil(w));
         let mut v = self.view.clone();
+        v.session_ended = self.session == Session::Ended;
         if self.route == Route::Mine {
             v.sending = self.made.get(&Route::Send).and_then(|screen| screen.draft_id());
         }

@@ -87,6 +87,7 @@
  "screens.wrap": "Ajustar líneas",
  "screens.noWrap": "No ajustar líneas",
  "screens.noLook": "No se puede mostrar este archivo aquí.",
+ "screens.backToSend": "Volver a «Enviar archivos»",
  "screens.backToMine": "Volver a «Mis transferencias»",
  "screens.sendToo": "Enviar algo también",
  "screens.showTitle": "Este texto solo se puede leer una vez",

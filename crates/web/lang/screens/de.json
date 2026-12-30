@@ -87,6 +87,7 @@
  "screens.wrap": "Zeilen umbrechen",
  "screens.noWrap": "Kein Zeilenumbruch",
  "screens.noLook": "Diese Datei kann hier nicht angezeigt werden.",
+ "screens.backToSend": "Zurück zu „Dateien senden“",
  "screens.backToMine": "Zurück zu „Meine Transfers“",
  "screens.sendToo": "Selbst etwas senden",
  "screens.showTitle": "Dieser Text ist nur einmal lesbar",
