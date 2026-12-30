@@ -907,3 +907,53 @@ fn only_anonymous_drafts_expire_after_ten_minutes_without_contact() {
     assert_eq!(s.app.store.mine(&person("sam")).1.len(), 1);
     assert_eq!(s.app.store.sweep(after + 6 * HOUR), 1);
 }
+
+#[test]
+fn anonymous_session_limits_are_optional() {
+    let off = serve(&[("MAX_ANONYMOUS_SESSION_SIZE", "invalid")]);
+    assert_eq!(off.get("/api/config").json::<Config>().max_anonymous_session, None);
+    let default = serve(&[("ANONYMOUS_UPLOADS", "true")]);
+    assert_eq!(default.get("/api/config").json::<Config>().max_anonymous_session, Some(10 << 30));
+    let unlimited = serve(&[("ANONYMOUS_UPLOADS", "true"), ("MAX_ANONYMOUS_SESSION_SIZE", "0")]);
+    assert_eq!(unlimited.get("/api/config").json::<Config>().max_anonymous_session, None);
+    let response = unlimited.post("/api/draft", &NewDraft::default());
+    assert!(response.header("Set-Cookie").is_empty());
+    assert_eq!(unlimited.name(&response.json(), &[("file", b"test")]).status, 200);
+}
+
+#[test]
+fn anonymous_session_counts_across_transfers_before_bytes_arrive() {
+    let s = serve(&[("ANONYMOUS_UPLOADS", "true"), ("MAX_ANONYMOUS_SESSION_SIZE", "6"), ("MAX_TRANSFER_SIZE", "5")]);
+    let response = s.post("/api/draft", &NewDraft::default());
+    let cookie = response.header("Set-Cookie")[0].split(';').next().unwrap();
+    let first = response.json();
+    assert_eq!(s.name(&first, &[("large", b"123456")]).why(), Why::TransferTooBig);
+    s.fill(&first, &[("one", b"1234")]);
+    assert_eq!(s.finish(&first, Some(terms(HOUR))).status, 200);
+    let second = s.draft(cookie);
+    assert_eq!(s.name(&second, &[("two", b"12"), ("three", b"3")]).why(), Why::AnonymousSessionTooBig);
+    assert_eq!(s.name(&second, &[("two", b"12")]).status, 200);
+    let denied = s.name(&s.draft(cookie), &[("three", b"3")]);
+    assert_eq!(denied.status, 413);
+    assert_eq!(denied.why(), Why::AnonymousSessionTooBig);
+    assert_eq!(s.name(&s.draft(""), &[("other", b"12345")]).status, 200);
+    let signed = format!("{cookie}; {}", s.sign_in(person("sam")));
+    assert_eq!(s.name(&s.draft(&signed), &[("personal", b"12345")]).status, 200);
+    s.app.store.sweep(crate::store::now() + crate::sessions::LONGEST + 1);
+    assert_eq!(s.name(&s.draft(cookie), &[("later", b"1")]).status, 200);
+}
+
+#[test]
+fn concurrent_drafts_share_one_anonymous_allowance() {
+    let s = serve(&[("ANONYMOUS_UPLOADS", "true"), ("MAX_ANONYMOUS_SESSION_SIZE", "5")]);
+    let response = s.post("/api/draft", &NewDraft::default());
+    let a = response.json();
+    let b = s.draft(response.header("Set-Cookie")[0].split(';').next().unwrap());
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| s.name(&a, &[("one", b"123")]).status);
+        let second = s.name(&b, &[("two", b"123")]).status;
+        let mut statuses = [first.join().unwrap(), second];
+        statuses.sort();
+        assert_eq!(statuses, [200, 413]);
+    });
+}

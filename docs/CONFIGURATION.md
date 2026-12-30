@@ -36,6 +36,23 @@ Anonymous files use a reserved encryption profile without sign-in or recovery ri
 They share the existing 32 MiB metadata allowance, with 512 KiB per transfer and up to
 1,000 files per transfer. `TRANSFER_PER_PERSON` does not limit anonymous file bytes.
 `TRANSFER_MAX_FILE_SIZE` and `TRANSFER_MAX_TRANSFER_SIZE` default to unlimited.
+
+`TRANSFER_MAX_ANONYMOUS_SESSION_SIZE` limits anonymous sends to **10 GiB** by default
+(10737418240 bytes, matching the page's binary size units). Set a whole number of bytes
+such as `52428800` for 50 MiB, or `0` for unlimited. The setting is ignored when anonymous
+uploads are off. Signed-in sends and replies to file requests are unaffected.
+
+Each anonymous draft uses the same browser's HttpOnly cookie across tabs and reloads.
+The cookie lasts 12 hours from the latest draft. The server forgets usage 12 hours after
+the last accepted file list or on restart. A separate private session, clearing or blocking
+cookies, or clients that omit the cookie can start fresh. This is not a per-person limit.
+
+The server checks each file and transfer limit first, then checks the session's remaining
+bytes before accepting a batch of files. Starting a new transfer resets only the transfer
+limit. Accepted file sizes count immediately, even if later removed, abandoned or published.
+Resuming pieces does not count twice. When enabling the cap, start a new draft to add files
+if the old one was created without a session cookie.
+
 `TRANSFER_MIN_FREE` defaults to 1 GiB. The server allows 128 concurrent requests per
 address and 1,024 overall. There is no upload rate or draft creation limit per minute.
 Consider size limits and ingress rate controls before enabling this on an untrusted network.

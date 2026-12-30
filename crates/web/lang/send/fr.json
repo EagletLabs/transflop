@@ -32,6 +32,7 @@
  "send.noteHint": "Note pour le destinataire",
  "send.tooBig": "Ce fichier est trop volumineux. Maximum par fichier : %%.",
  "send.tooBigIn": "%% est trop volumineux. Maximum par fichier : %%.",
+ "send.sessionTooBig": "Cet envoi dépasserait la limite de %% pour les envois anonymes de cette session de navigation. Sélectionnez moins de fichiers ou connectez-vous.",
  "send.allTooBig": "Le transfert dépasse la limite de %%. Retirez des fichiers pour continuer.",
  "send.tooMany": "Vous avez choisi %% fichiers de plus. La limite est de %% par transfert. Aucun ajout. Regroupez-les d'abord dans un ZIP.",
  "send.changed": "Ce fichier a été modifié ou déplacé après sa sélection.",

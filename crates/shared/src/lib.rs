@@ -60,6 +60,7 @@ pub enum Why {
     TooManyTries,
     FileTooBig,
     TransferTooBig,
+    AnonymousSessionTooBig,
     /// The server's disk is full.
     NoRoom,
     Busy,

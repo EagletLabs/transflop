@@ -32,6 +32,7 @@
  "send.noteHint": "Opmerking voor de ontvanger",
  "send.tooBig": "Dit bestand is te groot. Een bestand mag maximaal %% zijn.",
  "send.tooBigIn": "%% is te groot. Een bestand mag maximaal %% zijn.",
+ "send.sessionTooBig": "Met deze upload overschrijdt u de limiet van %% voor anoniem uploaden in deze browsersessie. Kies minder bestanden of log in.",
  "send.allTooBig": "De bestanden zijn samen te groot. Een transfer mag maximaal %% zijn. Verwijder iets om verder te gaan.",
  "send.tooMany": "U voegt %% bestanden toe, maar in één transfer passen er maximaal %%. Er is niets toegevoegd. Maak er eerst een zipbestand van.",
  "send.changed": "Dit bestand is gewijzigd of verplaatst nadat u het had gekozen.",

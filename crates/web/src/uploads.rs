@@ -680,6 +680,9 @@ impl Uploads {
                 if v.config.max_transfer.is_some_and(|m| size > m) {
                     return Err(No::Why(Why::TransferTooBig));
                 }
+                if self.request.is_none() && v.me.is_none() && v.config.max_anonymous_session.is_some_and(|m| size > m) {
+                    return Err(No::Why(Why::AnonymousSessionTooBig));
+                }
                 let new: Vec<(u64, NewFile)> = s.files.iter().filter(|f| f.to_name()).take(NAMED).map(|f| (f.number, NewFile { name: f.f.name.clone(), path: f.f.path.clone(), size: f.f.size, kind: f.f.kind.clone(), comment: String::new() })).collect();
                 (new, s.draft.clone(), s.done.as_ref().filter(|_| s.adding).map(|l| l.id.clone()))
             };
@@ -1077,6 +1080,7 @@ fn notices(ui: &mut Ui, v: &View, s: &mut State, asked: &mut Option<Asked>) {
     if let Some(no) = s.no {
         let words = match (no, v.config.max_transfer) {
             (No::Why(Why::TransferTooBig), Some(most)) => v.words.with("send.allTooBig", &[&v.words.size(most)]),
+            (No::Why(Why::AnonymousSessionTooBig), _) => v.words.with("send.sessionTooBig", &[&v.words.size(v.config.max_anonymous_session.unwrap_or_default())]),
             (No::Why(Why::Gone), _) if s.adding => v.t("send.linkGone").into(),
             _ => v.said(no).into(),
         };

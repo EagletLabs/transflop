@@ -69,6 +69,11 @@ file out again. A personal upload without a link expires after six hours without
 Reading progress or listing drafts does not extend that deadline. Unfinished replies and additions to
 existing links retain their prior cleanup rules.
 
+When `/api/config` includes `max_anonymous_session` (bytes), retain the cookie from
+`/api/draft` across anonymous drafts. It identifies the upload allowance only. The draft
+token still controls access. `/api/files` returns HTTP 413 with `anonymous_session_too_big`
+if the batch exceeds the remaining allowance. See [session limits](CONFIGURATION.md#anonymous-file-uploads).
+
 For anonymous uploads use `"who": "anyone"`. Send `POST /api/heartbeat?id=` with the draft token
 and `null` every 30 seconds while the form is open. Ten minutes without heartbeat or upload activity
 expires the draft. No anonymous listing or recovery endpoint exists.

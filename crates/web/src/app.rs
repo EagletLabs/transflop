@@ -293,7 +293,7 @@ impl View {
                 Why::Gone => "gone",
                 Why::PasswordNeeded | Why::WrongPassword => "wrongPassword",
                 Why::TooManyTries => "tooManyTries",
-                Why::FileTooBig | Why::TransferTooBig => "tooBig",
+                Why::FileTooBig | Why::TransferTooBig | Why::AnonymousSessionTooBig => "tooBig",
                 Why::NoRoom => "noRoom",
                 Why::Busy => "serverBusy",
                 Why::Failed => "failed",
@@ -352,7 +352,7 @@ const TOAST: (f64, f64) = (3.0, 0.3);
 
 /// (Only until the server has said it: nothing is drawn with it.)
 fn no_config() -> Config {
-    Config { anonymous_uploads: false, keeps: Vec::new(), usual_keep: 0, longer: Vec::new(), max_file: None, max_transfer: None, password_required: false, mail_template: String::new(), max_preview: 0 }
+    Config { anonymous_uploads: false, max_anonymous_session: None, keeps: Vec::new(), usual_keep: 0, longer: Vec::new(), max_file: None, max_transfer: None, password_required: false, mail_template: String::new(), max_preview: 0 }
 }
 
 async fn learn(v: View) {
@@ -710,7 +710,7 @@ pub mod tests {
     use egui::epaint::{ClippedShape, Shape};
 
     pub fn config() -> Config {
-        Config { anonymous_uploads: false, keeps: vec![3600, 86400, 259_200, 604_800], usual_keep: 259_200, longer: vec![1_209_600, 2_419_200, 7_776_000], max_file: None, max_transfer: None, password_required: false, mail_template: "mailto:?body=%%URL%%".into(), max_preview: 1 << 20 }
+        Config { anonymous_uploads: false, max_anonymous_session: None, keeps: vec![3600, 86400, 259_200, 604_800], usual_keep: 259_200, longer: vec![1_209_600, 2_419_200, 7_776_000], max_file: None, max_transfer: None, password_required: false, mail_template: "mailto:?body=%%URL%%".into(), max_preview: 1 << 20 }
     }
 
     pub fn me() -> Me {
