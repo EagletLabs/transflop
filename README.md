@@ -25,11 +25,11 @@ Admins can [schedule a maintenance notice](docs/CONFIGURATION.md#maintenance-not
 ## Trying it
 
 GitHub Actions builds and tests the [container image](https://github.com/EagletLabs/transflop/pkgs/container/transflop)
-on Linux AMD64 and ARM64. A release tag such as `v0.1.18` must match the workspace version in
-`Cargo.toml`. Once all checks pass, the workflow publishes the tested images as `0.1.18` and `latest`.
+on Linux AMD64 and ARM64. A release tag such as `v0.1.19` must match the workspace version in
+`Cargo.toml`. Once all checks pass, the workflow publishes the tested images as `0.1.19` and `latest`.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin ghcr.io/eagletlabs/transflop:0.1.18
+docker run --rm -p 127.0.0.1:8080:8080 -e TRANSFER_DEV_USER=sam:admin ghcr.io/eagletlabs/transflop:0.1.19
 ```
 
 Open http://localhost:8080. **Local testing only.** Everyone who can reach this instance is an admin and its key is stored beside the data.
@@ -50,7 +50,7 @@ docker run -d -p 8080:8080 -v transfer-data:/data -v /etc/transflop:/run/transfe
   -e TRANSFER_OIDC_CLIENT_ID=transflop \
   -e TRANSFER_OIDC_CLIENT_SECRET_FILE=/run/transfer/oidc-client-secret \
   -e TRANSFER_ADMIN_GROUP=transfer-admins \
-  ghcr.io/eagletlabs/transflop:0.1.18
+  ghcr.io/eagletlabs/transflop:0.1.19
 ```
 
 Use an HTTPS reverse proxy. See the [configuration guide](docs/CONFIGURATION.md) for the OIDC callback URL and production settings.
