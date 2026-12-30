@@ -25,7 +25,7 @@
  "admin.fileCount": "Fichiers",
  "admin.inProgress": "Inachevés",
  "admin.mix": "Types de transfert",
- "admin.mixHelp": "Les barres indiquent le nombre de transferts. Les demandes ne contiennent aucun fichier. Les réponses figurent sous Reçus. Les notes lues ne prennent plus de place.",
+ "admin.mixHelp": "Les barres indiquent les totaux par type. Transferts regroupe les fichiers partagés directement. Les demandes ne contiennent aucun fichier. Les fichiers envoyés en réponse figurent sous Reçus. Les notes lues ne prennent plus de place.",
  "admin.expiry": "Temps avant expiration",
  "admin.clearFilter": "Effacer le filtre",
  "admin.disk": "Utilisation du disque",

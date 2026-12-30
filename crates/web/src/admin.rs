@@ -1464,7 +1464,7 @@ mod tests {
             let mut s = a.state.borrow_mut();
             s.panel = Panel::Data;
             let rows = vec![
-                Held { what: What::Files, size: 31, ..held(0) },
+                Held { what: What::Files, size: 31, title: "Direct".into(), ..held(0) },
                 Held { what: What::Received, size: 17, ..held(6) },
                 Held { what: What::Text, size: 0, ..held(2) },
                 Held { what: What::Text, size: 5, ..held(3) },
@@ -1478,7 +1478,11 @@ mod tests {
             assert!(said.contains(value), "{said}");
         }
         assert!(!said.contains("1  ·  0 B"), "{said}");
-        let filtered = press(&Context::default(), &mut a, 1132.0, "Bestandsverzoek");
+        let ctx = Context::default();
+        let direct = press(&ctx, &mut a, 1132.0, "Transfers");
+        assert!(direct.contains("Direct") && !direct.contains("Foto's 6") && !direct.contains("Vraag"), "{direct}");
+        press(&ctx, &mut a, 1132.0, "Filter wissen");
+        let filtered = press(&ctx, &mut a, 1132.0, "Bestandsverzoek");
         assert!(filtered.contains("Vraag") && !filtered.contains("Foto's 6"), "{filtered}");
     }
 
