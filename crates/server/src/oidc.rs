@@ -95,6 +95,7 @@ const SIGNED_OUT: &str = "transfer-signed-out";
 /// Start authentication before loading the canvas. Never intercept public links, API or asset requests.
 pub fn before_page(req: &Request, app: &App, path: &str) -> Option<Answer> {
     if !app.settings.oidc.as_ref()?.early_login
+        || (app.settings.page.anonymous_uploads && path.trim_end_matches('/').is_empty())
         || *req.method() != Method::Get
         || !matches!(path.trim_end_matches('/'), "" | "/admin" | "/ask" | "/mine" | "/settings" | "/text")
         || !crate::http::asked(req, "Accept").is_some_and(|v| v.contains("text/html"))

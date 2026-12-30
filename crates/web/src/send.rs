@@ -187,7 +187,7 @@ pub fn longer(ui: &mut Ui, v: &View, a: &mut Ask, now: &mut Keep, picked: bool, 
 /// The same sharing choices apply when publishing a draft after a reload.
 pub(super) fn sharing(ui: &mut Ui, v: &View, form: &mut Form, ask: &mut Ask, label: Label) -> bool {
     form.below = ask.below();
-    let go = form.show(ui, v, label, |ui, keep, picked| longer(ui, v, ask, keep, picked, true));
+    let go = form.show(ui, v, label, |ui, keep, picked| longer(ui, v, ask, keep, picked, v.me.is_some()));
     if go && ask.below() == Below::Wished {
         // A time chosen in the box without its button still counts as a request.
         (ask.open, ask.asked) = (false, true);
@@ -283,7 +283,7 @@ impl Send {
     }
 
     fn done(&mut self, ui: &mut Ui, v: &View, l: &Link) {
-        if self.seen.as_ref() != Some(&l.id) {
+        if v.me.is_some() && self.seen.as_ref() != Some(&l.id) {
             self.seen = Some(l.id.clone());
             net::spawn(learn(v.clone(), self.news.clone(), l.id.clone()));
         }
@@ -305,7 +305,7 @@ impl Send {
             return;
         }
         let news = news.flatten();
-        headed(ui, v.t("send.ready"), v.t("send.readyMore"));
+        headed(ui, v.t("send.ready"), v.t(if v.me.is_some() { "send.readyMore" } else { "anonymousReady" }));
         ui.add_space(18.0);
         if !self.dropped.is_empty() && self.what_with_these(ui, v) {
             return;
@@ -328,7 +328,7 @@ impl Send {
         };
         let opened = news.as_ref().and_then(|n| n.opened).map_or(v.t("send.notYet").into(), |at| v.words.when(at));
         let facts = [(v.t("send.until"), until.as_str()), (v.t("downloads"), &often), (v.t("whoCanOpen"), &who), (v.t("send.opened"), &opened)];
-        let ready = Ready { to: Route::Link(l.id.clone()), title: if t.title.is_empty() { &items } else { &t.title }, message: &message, password: self.form.password(), facts: &facts, invite: crate::mail::Invite { what: transflop_shared::api::What::Files, terms: &t, until: news.as_ref().map_or(l.expires, |n| n.expires), has_password: self.form.password().is_some() } };
+        let ready = Ready { to: Route::Link(l.id.clone()), title: if t.title.is_empty() { &items } else { &t.title }, message: &message, password: self.form.password(), facts: if v.me.is_some() { &facts } else { &facts[..3] }, invite: crate::mail::Invite { what: transflop_shared::api::What::Files, terms: &t, until: news.as_ref().map_or(l.expires, |n| n.expires), has_password: self.form.password().is_some() } };
 
         let beside = |ui: &mut Ui| {
             ui.add_space(16.0);
@@ -341,6 +341,10 @@ impl Send {
         let Send { uploads, ask, stopping, .. } = self;
         let under = |ui: &mut Ui| {
             part(ui, if phone(ui) { 20.0 } else { 28.0 }, 16.0, |ui| {
+                if v.me.is_none() {
+                    again = Button::new(v.t("send.new")).small().show(ui).clicked();
+                    return;
+                }
                 let mut a = ask.borrow_mut();
                 if let Some((keep, how)) = wish.or(a.there.then_some((a.keep, Wish::Waiting))) {
                     let keep = v.words.keep(keep);
@@ -397,7 +401,7 @@ impl Send {
         let n = self.dropped.len();
         let said = if n == 1 { v.t("send.oneDropped").to_string() } else { v.words.with("send.dropped", &[&n.to_string()]) };
         let pressed = |ui: &mut Ui| {
-            let add = Button::new(v.t("send.toThis")).small().show(ui).clicked();
+            let add = v.me.is_some() && Button::new(v.t("send.toThis")).small().show(ui).clicked();
             let new = Button::new(v.t("send.new")).small().show(ui).clicked();
             let away = cross(ui, v.t("cancel")).clicked();
             (add, new, away)
@@ -487,6 +491,10 @@ impl Screen for Send {
                 self.done(ui, v, &l);
             }),
             stage => {
+                if v.me.is_none() {
+                    fine(ui, v.t("anonymousHint"));
+                    ui.add_space(12.0);
+                }
                 self.sending(ui, v, matches!(stage, Stage::Ending));
                 if v.me.is_some() && !v.session_ended {
                     let mine = self.recovery.get_or_insert_with(|| crate::mine::Mine::new(v));
@@ -521,6 +529,7 @@ impl Screen for Send {
     }
 
     fn again(&mut self, v: &View) {
+        if v.me.is_none() { return }
         if let Stage::Done(l) = self.uploads.stage() {
             net::spawn(learn(v.clone(), self.news.clone(), l.id));
         } else if let Some(mine) = &mut self.recovery {

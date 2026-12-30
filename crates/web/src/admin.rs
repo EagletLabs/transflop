@@ -348,7 +348,7 @@ fn or<'a>(words: &'a str, instead: &'a str) -> &'a str {
 
 /// An event as a sentence.
 fn sentence(v: &View, e: &Event) -> String {
-    let who = or(&e.who, v.t("admin.someone"));
+    let who = if e.did == Did::Sent && e.who.is_empty() { v.t("anonymous") } else { or(&e.who, v.t("admin.someone")) };
     let nameless = if e.did == Did::Asked { "admin.aRequest" } else { "admin.aTransfer" };
     let what = if e.what.is_empty() { v.t(nameless).to_string() } else { format!("\"{}\"", e.what) };
     let key = match e.did {
@@ -726,7 +726,7 @@ impl Admin {
                 });
             }
             for (h, (size, left)) in shown.iter().zip(&said) {
-                let owner = or(&h.owner, v.t("admin.unknown"));
+                let owner = if h.anonymous { v.t("anonymous") } else { or(&h.owner, v.t("admin.unknown")) };
                 let kind = match h.what {
                     What::Files => None,
                     What::Text => Some(v.t("admin.isText")),
@@ -1211,7 +1211,7 @@ impl Admin {
 
     fn delete(&self, ui: &Ui, v: &View, s: &mut State) {
         let Some(h) = s.deleting.clone() else { return };
-        let (title, owner) = (or(&h.title, v.t("admin.noName")), or(&h.owner, v.t("admin.unknown")));
+        let (title, owner) = (or(&h.title, v.t("admin.noName")), if h.anonymous { v.t("anonymous") } else { or(&h.owner, v.t("admin.unknown")) });
         let (ask, words) = if h.what == What::Request {
             ("admin.deleteRequestTitle", v.words.with("admin.deleteRequestWords", &[title, owner]))
         } else {
@@ -1335,7 +1335,7 @@ mod tests {
             _ => format!("Foto's {n}"),
         };
         let what = [What::Files, What::Text, What::Request, What::Received][n as usize / 2 % 4];
-        Held { id: format!("id{n}"), what, title, owner: if n == 3 { String::new() } else { format!("Persoon {n}") }, files: n as u32, size: (400 - n) << 28, created: n, expires: net::now() + n * 7 * HOUR, finished: n != 5 }
+        Held { anonymous: false, id: format!("id{n}"), what, title, owner: if n == 3 { String::new() } else { format!("Persoon {n}") }, files: n as u32, size: (400 - n) << 28, created: n, expires: net::now() + n * 7 * HOUR, finished: n != 5 }
     }
 
     fn event(number: u64) -> Event {

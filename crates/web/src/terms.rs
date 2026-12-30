@@ -333,6 +333,9 @@ impl Form {
             WhoKind::Named => v.t("byNameMore"),
         };
         setting(ui, v.t("whoCanOpen"), more);
+        if v.me.is_none() {
+            return;
+        }
         let mut choices = vec![(WhoKind::Anyone, v.t("anyone").to_string()), (WhoKind::Named, v.t("byName").into())];
         if self.signed_in {
             choices.insert(1, (WhoKind::SignedIn, v.t("signedIn").into()));

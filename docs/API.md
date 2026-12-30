@@ -7,7 +7,7 @@ seconds (moments: since 1970). Every route under `/api/` is a `POST`, except `/a
   nothing is asked), but for `/api/piece`, which takes a file's bytes.
 - Who is signed in has a cookie, `__Host-transfer` (`transfer` over http), of 12 hours at most. It only comes from
   signing in with a browser: there are no keys for programs. Without it a program can open and download what is for
-  anyone, and answer a request for files.
+  anyone, answer a request for files, and send files when `/api/config` reports `anonymous_uploads: true`.
 - What belongs to an upload needs the header `X-Transfer-Token`, with the word its draft gave.
 
 An error is `{"why": "…"}`:
@@ -54,8 +54,8 @@ curl -fsS "$at/d/$id/$key"
 
 ## Sending files
 
-1. `/api/draft` `{"request": null, "password": ""}` gives `{"id", "token"}`. Signed in; or, to answer a request for files,
-   with its id as `request` and its password.
+1. `/api/draft` `{"request": null, "password": ""}` gives `{"id", "token"}`. Sign in unless anonymous uploads are enabled.
+   Use `/api/draft?personal=1` to require sign-in even then. To answer a file request, supply its id and password.
 2. `/api/files?id=` a list of `{"name", "path", "size", "kind", "comment"}` gives a list of keys, one for each. `path`: the
    folders it is in (`Photos/2026`), or empty. Can be asked again for more files; 1000 in one transfer at most.
 3. `/api/piece?id=&key=&at=` with the bytes from `at` on gives `{"have"}`: all it has of that file. A piece is a whole
@@ -68,6 +68,10 @@ After a broken connection `/api/have?id=&key=` (`null`) says how much there is. 
 file out again. A personal upload without a link expires after six hours without an uploaded piece or file-list change.
 Reading progress or listing drafts does not extend that deadline. Unfinished replies and additions to
 existing links retain their prior cleanup rules.
+
+For anonymous uploads use `"who": "anyone"`. Send `POST /api/heartbeat?id=` with the draft token
+and `null` every 30 seconds while the form is open. Ten minutes without heartbeat or upload activity
+expires the draft. No anonymous listing or recovery endpoint exists.
 
 **Terms**: `{"title", "message", "keep", "limit", "who", "password"}`.
 

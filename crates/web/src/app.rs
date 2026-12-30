@@ -352,7 +352,7 @@ const TOAST: (f64, f64) = (3.0, 0.3);
 
 /// (Only until the server has said it: nothing is drawn with it.)
 fn no_config() -> Config {
-    Config { keeps: Vec::new(), usual_keep: 0, longer: Vec::new(), max_file: None, max_transfer: None, password_required: false, mail_template: String::new(), max_preview: 0 }
+    Config { anonymous_uploads: false, keeps: Vec::new(), usual_keep: 0, longer: Vec::new(), max_file: None, max_transfer: None, password_required: false, mail_template: String::new(), max_preview: 0 }
 }
 
 async fn learn(v: View) {
@@ -427,11 +427,15 @@ impl TransferApp {
         self.made.values().any(|s| s.unsaved())
     }
 
+    fn requires_login(&self) -> bool {
+        self.route.needs_sign_in() && !(self.route == Route::Send && self.view.config.anonymous_uploads)
+    }
+
     /// The screen in view, made when it isn't there yet. None: it can't be shown (yet) to who is looking.
     fn screen(&mut self) -> Option<&mut Box<dyn Screen>> {
         let known = match self.session {
             Session::Me | Session::Ended => true,
-            Session::Nobody => !self.route.needs_sign_in(),
+            Session::Nobody => !self.requires_login(),
             Session::Asking => false,
         };
         if !self.ready || !known {
@@ -461,7 +465,7 @@ impl TransferApp {
         // (Fields and menus of the screen before don't keep the keyboard.)
         egui::Popup::close_all(&self.view.ctx);
         self.view.ctx.memory_mut(|m| m.focused().inspect(|id| m.surrender_focus(*id)));
-        if self.session == Session::Nobody && self.route.needs_sign_in() {
+        if self.session == Session::Nobody && self.requires_login() {
             return self.leave_to_sign_in();
         }
         let v = self.view.clone();
@@ -545,6 +549,9 @@ impl TransferApp {
         }
         match me {
             Some(me) => {
+                if self.session == Session::Nobody && self.view.config.anonymous_uploads {
+                    self.made.remove(&Route::Send);
+                }
                 if self.view.me.as_ref().is_some_and(|before| before.email != me.email) {
                     // (Someone else signed in in this browser: nothing of who was here before stays.)
                     net::busy(false);
@@ -563,9 +570,13 @@ impl TransferApp {
             None if self.session == Session::Ended => {}
             None if self.session == Session::Me && self.unsaved() => self.session = Session::Ended,
             None => {
+                if self.session == Session::Me && self.view.config.anonymous_uploads {
+                    self.made.clear();
+                    self.view.letter.borrow_mut().take();
+                }
                 self.session = Session::Nobody;
                 self.view.me = None;
-                if self.route.needs_sign_in() {
+                if self.requires_login() {
                     net::busy(false);
                     self.leave_to_sign_in();
                 }
@@ -699,7 +710,7 @@ pub mod tests {
     use egui::epaint::{ClippedShape, Shape};
 
     pub fn config() -> Config {
-        Config { keeps: vec![3600, 86400, 259_200, 604_800], usual_keep: 259_200, longer: vec![1_209_600, 2_419_200, 7_776_000], max_file: None, max_transfer: None, password_required: false, mail_template: "mailto:?body=%%URL%%".into(), max_preview: 1 << 20 }
+        Config { anonymous_uploads: false, keeps: vec![3600, 86400, 259_200, 604_800], usual_keep: 259_200, longer: vec![1_209_600, 2_419_200, 7_776_000], max_file: None, max_transfer: None, password_required: false, mail_template: "mailto:?body=%%URL%%".into(), max_preview: 1 << 20 }
     }
 
     pub fn me() -> Me {
@@ -826,6 +837,22 @@ pub mod tests {
                     assert!(tried > 12, "{path}: hardly anything was drawn");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn anonymous_landing_keeps_sign_in_and_hides_account_controls() {
+        for signed in [false, true] {
+            let ctx = Context::default();
+            let mut app = TransferApp::at(&ctx, Lang::En, "https://transfer.example.nl", Route::Send);
+            app.view.wish(Wish::Config(Config { anonymous_uploads: true, ..config() }));
+            app.view.wish(Wish::Me(signed.then(me)));
+            let words = words_in(&draw(&ctx, &mut app, 1400.0));
+            assert!(words.contains("Create link"));
+            assert_eq!(words.contains("Sign in"), !signed);
+            assert_eq!(words.contains("By name"), signed);
+            assert_eq!(words.contains("My transfers"), signed);
+            assert_eq!(words.contains("10 minutes"), !signed);
         }
     }
 

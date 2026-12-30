@@ -69,6 +69,7 @@ fn held(names: &HashMap<String, String>, n: &Note) -> Held {
     Held {
         // (Never the id itself: whoever has that can open it.)
         id: folder(&n.id),
+        anonymous: n.owner == crate::store::ANONYMOUS,
         what: n.what,
         title: called(n),
         owner: owner(names, n),
@@ -90,7 +91,7 @@ fn overview(app: &App) -> Result<Answer, Why> {
         Why::Failed
     })?;
     let names = admin_names(app);
-    let known: HashMap<String, Profile> = app.people.all().into_iter().collect();
+    let known: HashMap<String, Profile> = app.people.all().into_iter().filter(|(id, _)| id != crate::store::ANONYMOUS).collect();
     // Group only subjects already linked by verified email. A stored address on
     // its own is insufficient, and disabling linking restores individual rows.
     let linking = app.directory.as_ref().is_some_and(|d| d.join_provider());
@@ -109,7 +110,7 @@ fn overview(app: &App) -> Result<Answer, Why> {
         let owner = primary.get(id.as_str()).copied().unwrap_or(id);
         people.entry(owner).or_insert((0u32, 0u64, 0u64));
     }
-    for n in &all {
+    for n in all.iter().filter(|n| n.owner != crate::store::ANONYMOUS) {
         let owner = primary.get(n.owner.as_str()).copied().unwrap_or(&n.owner);
         let (count, used, legacy) = people.entry(owner).or_default();
         *count += u32::from(n.finished);

@@ -67,7 +67,7 @@ impl App {
             usage: Usage::open(&settings.data, keys.clone())?,
             mail: Mail::open(&settings.data, keys.clone(), settings.smtp.clone(), again)?,
             sessions: Sessions::new(dev, settings.oidc.as_ref().is_some_and(|o| o.public_url.starts_with("https://"))),
-            store: Store::open(&settings.data, keys.clone(), first, settings.min_free, again)?,
+            store: Store::open(&settings.data, keys.clone(), first, settings.min_free, again, settings.page.anonymous_uploads)?,
             directory: settings.ldap.clone().map(Directory::new).transpose()?,
             secrets: Secrets::open(&settings.data, &keys, again)?,
             keys,

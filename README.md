@@ -7,8 +7,8 @@
 </p>
 
 Transflop is a self-hosted service for sharing files, sending one-time notes and requesting uploads by link.
-Senders sign in with OpenID Connect. They can choose who can open a link, set an expiry, add a password
-and limit downloads.
+By default senders sign in with OpenID Connect. They can choose who can open a link, set an expiry, add a password
+and limit downloads. Administrators can also allow [anonymous file uploads](docs/CONFIGURATION.md#anonymous-file-uploads).
 
 The Rust server stores data in a single directory and [encrypts it at rest](docs/ENCRYPTION.md).
 The browser runs an egui client compiled to WebAssembly. Both ship in one image. No database is required.

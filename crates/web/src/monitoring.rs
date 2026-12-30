@@ -62,6 +62,7 @@ struct Group {
 struct Inventory {
     at: u64,
     files: u64,
+    anonymous: Group,
     kind: [Group; 4],
     expiry: [Group; 5],
 }
@@ -105,6 +106,10 @@ impl Dashboard {
         let at = o.activity.as_ref().map_or_else(net::now, |a| a.at);
         let mut inventory = Inventory { at, ..Default::default() };
         for h in rows {
+            if h.anonymous {
+                inventory.anonymous.count += 1;
+                inventory.anonymous.bytes = inventory.anonymous.bytes.saturating_add(h.size);
+            }
             inventory.files += h.files as u64;
             for g in [&mut inventory.kind[kind(h.what)], &mut inventory.expiry[expiry(h, at)]] {
                 g.count += 1;
@@ -219,6 +224,10 @@ pub(super) fn show(ui: &mut Ui, v: &View, s: &mut State, o: &Overview) -> bool {
                     ("admin.inProgress", inv.expiry[4].count.to_string()),
                 ],
             );
+            if inv.anonymous.count > 0 {
+                fine(ui, v.words.with("anonymousTotal", &[&inv.anonymous.count.to_string(), &size(inv.anonymous.bytes)]));
+                ui.add_space(12.0);
+            }
             let mut selected = None;
             pair(ui, &[1.0, 1.0], |ui, i| {
                 let group = if i == 0 {

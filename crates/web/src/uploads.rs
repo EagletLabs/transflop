@@ -642,6 +642,22 @@ impl Uploads {
         }
     }
 
+    // A weak reference lets closing or replacing the form stop heartbeats, even when
+    // the tab is still open. No draft token is stored in browser storage.
+    async fn heartbeat(state: std::rc::Weak<std::cell::RefCell<State>>, draft: Draft) {
+        let url = format!("/api/heartbeat?id={}", draft.id);
+        loop {
+            net::pause(30_000).await;
+            let active = state.upgrade().is_some_and(|state| {
+                let s = state.borrow();
+                s.done.is_none() && s.draft.as_ref().is_some_and(|d| d.token == draft.token)
+            });
+            if !active || matches!(net::ask(&url, Some(&draft.token), &()).await.read::<bool>(), Err(No::Why(Why::Gone | Why::SignIn))) {
+                break;
+            }
+        }
+    }
+
     /// Tells the server which files come, and learns what it calls them.
     async fn name(self, v: View) {
         let done = self.name_all(&v).await;
@@ -674,6 +690,7 @@ impl Uploads {
                 let got = match (&finished, &self.request) {
                     (Some(id), _) => v.ask::<Draft>(&format!("/api/more?id={id}"), &()).await,
                     (None, Some((id, password))) => v.ask("/api/draft", &NewDraft { request: Some(id.clone()), password: password.clone() }).await,
+                    (None, None) if v.me.is_some() && v.config.anonymous_uploads => v.ask("/api/draft?personal=1", &NewDraft::default()).await,
                     (None, None) => v.ask("/api/draft", &NewDraft::default()).await,
                 };
                 match got {
@@ -681,6 +698,9 @@ impl Uploads {
                         let mut s = self.state.borrow_mut();
                         // (It may have been called off meanwhile.)
                         if s.adding == finished.is_some() {
+                            if self.request.is_none() && v.me.is_none() && v.config.anonymous_uploads {
+                                net::spawn(Self::heartbeat(std::rc::Rc::downgrade(&self.state), d.clone()));
+                            }
                             s.draft = Some(d);
                         }
                         (s.waiting, tries) = (false, 0);

@@ -380,6 +380,7 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         branding_dir: text("BRANDING_DIR").map(PathBuf::from),
         web: text("WEB").unwrap_or_else(|| "target/web".into()).into(),
         page: Config {
+            anonymous_uploads: yes("ANONYMOUS_UPLOADS")?,
             keeps: retentions,
             usual_keep: default_retention,
             longer,
