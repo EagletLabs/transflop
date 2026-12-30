@@ -80,6 +80,7 @@ pub fn answer(req: &mut Request, app: &App, path: &str) -> Answer {
     }
     let done = match path {
         "/api/draft" => draft(req, app),
+        "/api/heartbeat" if app.settings.page.anonymous_uploads => heartbeat(req, app),
         "/api/files" => files(req, app),
         "/api/have" => have(req, app),
         "/api/piece" => piece(req, app),
@@ -291,13 +292,29 @@ fn draft(req: &mut Request, app: &App) -> Result<Answer, Why> {
             let l = let_in(req, app, id, &new.password, &[What::Request])?;
             app.store.answer(&app.people, &l.note, l.who.map(|p| p.name), &app.from(req))?
         }
-        None => app.store.draft(&app.people, &signed(req, app)?.0.id)?,
+        None => match signed(req, app) {
+            Ok((who, _)) => app.store.draft(&app.people, &who.id)?,
+            Err(Why::SignIn) if app.settings.page.anonymous_uploads && query(req, "personal").is_none() => {
+                let owner = crate::store::ANONYMOUS;
+                if app.people.get(owner).is_none() {
+                    app.people.came(&Person { id: owner.into(), ..Default::default() }).map_err(|_| Why::Failed)?;
+                }
+                app.store.draft(&app.people, owner)?
+            }
+            Err(why) => return Err(why),
+        },
     };
     Ok(json(200, &Draft { id, token }))
 }
 
 fn senders(req: &Request) -> Result<(String, String), Why> {
     Ok((query(req, "id").ok_or(Why::Bad)?, asked(req, TOKEN_HEADER).ok_or(Why::Gone)?.to_string()))
+}
+
+fn heartbeat(req: &Request, app: &App) -> Result<Answer, Why> {
+    let (id, token) = senders(req)?;
+    app.store.heartbeat(&id, &token)?;
+    yes()
 }
 
 fn files(req: &mut Request, app: &App) -> Result<Answer, Why> {
@@ -335,6 +352,9 @@ fn finish(req: &mut Request, app: &App) -> Result<Answer, Why> {
     let (id, token) = senders(req)?;
     let f: Finish = read(req)?;
     let was = app.store.senders_note(&id, &token)?;
+    if was.owner == crate::store::ANONYMOUS && f.terms.as_ref().is_some_and(|t| t.who != Who::Anyone) {
+        return Err(Why::SignIn);
+    }
     // (Who answers a request can't set its terms.)
     if f.terms.is_some() && was.request.is_some() {
         return Err(Why::Bad);

@@ -15,6 +15,33 @@ The server doesn't start without a key and a way to sign in.
 | `TRANSFER_OIDC_CLIENT_ID` | What this server is called there. |
 | `TRANSFER_OIDC_CLIENT_SECRET` | Its secret. Better in a file: `TRANSFER_OIDC_CLIENT_SECRET_FILE`. |
 
+## Anonymous file uploads
+
+`TRANSFER_ANONYMOUS_UPLOADS` defaults to `false`. Set it to `true` to open the upload page
+without an automatic sign-in, even with early or shared login enabled. Sign-in remains available.
+Use a matching browser bundle if you supply `TRANSFER_WEB`. No data migration is needed.
+
+Anonymous senders can create links for anyone with the link. Password rules, expiry and
+download counts still apply. Named recipients, account management, text sharing and creating
+file requests require sign-in. Public downloads and replies to file requests work with either
+setting. Replies count against the requester's quota as before.
+
+The open upload page keeps its draft token in memory and sends a heartbeat every 30 seconds.
+After ten minutes without a heartbeat, new data or file-list changes, the draft expires.
+The minute sweep deletes it once any in-flight piece completes. A suspended tab may miss
+heartbeats. Reloading loses access to the draft. Signed-in recovery stays at six hours.
+Disabling the setting stops anonymous drafting and publishing. Existing links keep their terms.
+
+Anonymous files use a reserved encryption profile without sign-in or recovery rights.
+They share the existing 32 MiB metadata allowance, with 512 KiB per transfer and up to
+1,000 files per transfer. `TRANSFER_PER_PERSON` does not limit anonymous file bytes.
+`TRANSFER_MAX_FILE_SIZE` and `TRANSFER_MAX_TRANSFER_SIZE` default to unlimited.
+`TRANSFER_MIN_FREE` defaults to 1 GiB. The server allows 128 concurrent requests per
+address and 1,024 overall. There is no upload rate or draft creation limit per minute.
+Consider size limits and ingress rate controls before enabling this on an untrusted network.
+Monitoring shows anonymous counts and bytes including drafts. The transfer list labels
+anonymous entries. Send events have an empty actor, so the audit log cannot identify the uploader.
+
 ## Language
 
 Set `TRANSFER_PINNED_LANGUAGE=nl` to display Dutch and hide the language selector on every

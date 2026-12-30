@@ -5,7 +5,7 @@
 //! A transfer starts as a draft: files are named (`coming`), go up in pieces added at the end of what is there, and
 //! belong to it once it is finished (`files`). So how much of a file is on the disk says how much has arrived: that is
 //! all there is to going on where it stopped, also after a restart. A finished one can be added to the same way: what
-//! was there can be downloaded all the while. Unpublished outgoing files expire after six hours without new data.
+//! was there can be downloaded all the while. Personal drafts expire after six hours, anonymous drafts after ten minutes without contact.
 //!
 //! Locks are taken in this order, and never the other way around: a person's turn, a note, what is held or taken.
 //! The list of all is never locked together with a note.
@@ -26,6 +26,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const NOTE: &str = "note";
 /// The note of the version before, which sealed nothing.
 const OLD_NOTE: &str = "transfer.json";
+/// A reserved encryption profile, never a session or an OIDC subject (those ids are hex digests).
+pub const ANONYMOUS: &str = "anonymous";
+const ANONYMOUS_LIFETIME: u64 = 600;
 /// A personal upload without a link. Replies and additions retain their existing grace period.
 const DRAFT_LIFETIME: u64 = 6 * 3600;
 const UNFINISHED: u64 = 24 * 3600;
@@ -155,7 +158,7 @@ impl Note {
     }
 
     pub fn is_owner(&self, who: Option<&Person>) -> bool {
-        who.is_some_and(|p| p.id == self.owner || p.other_owners.contains(&self.owner))
+        self.owner != ANONYMOUS && who.is_some_and(|p| p.id == self.owner || p.other_owners.contains(&self.owner))
     }
 
     /// Who may open it: the one place that decides, for everything that is given away. `given`: whether this
@@ -268,6 +271,7 @@ pub struct Transfer {
     taken: Mutex<HashMap<String, u32>>,
     /// Downloads of limited files that were broken off, by file.
     broken: Mutex<HashMap<String, u32>>,
+    draft_lifetime: u64,
     touched: AtomicU64,
     /// Bytes that arrived of what is still going up.
     arrived: AtomicU64,
@@ -319,6 +323,7 @@ pub struct Store {
     limits_at: PathBuf,
     keys: Arc<Keys>,
     min_free: u64,
+    anonymous_uploads: bool,
     policy: Mutex<Policy>,
     all: Mutex<HashMap<String, Arc<Transfer>>>,
     /// Each person's: what counts towards their storage, and which key is theirs, changes one at a time.
@@ -392,7 +397,8 @@ fn failed(what: &str) -> impl Fn(std::io::Error) -> Why + '_ {
 
 impl Transfer {
     fn new(dir: PathBuf, keys: Arc<Keys>, note: Note, from: String) -> Transfer {
-        Transfer { dir, keys, note: Mutex::new(note), held: Default::default(), taken: Default::default(), broken: Default::default(), touched: AtomicU64::new(now()), arrived: AtomicU64::new(0), from }
+        let draft_lifetime = if note.owner == ANONYMOUS { ANONYMOUS_LIFETIME } else { DRAFT_LIFETIME };
+        Transfer { dir, keys, draft_lifetime, note: Mutex::new(note), held: Default::default(), taken: Default::default(), broken: Default::default(), touched: AtomicU64::new(now()), arrived: AtomicU64::new(0), from }
     }
 
     pub fn note(&self) -> Note {
@@ -438,7 +444,7 @@ impl Transfer {
     }
 
     fn delete_at(&self) -> u64 {
-        self.touched.load(Ordering::Relaxed).saturating_add(DRAFT_LIFETIME)
+        self.touched.load(Ordering::Relaxed).saturating_add(self.draft_lifetime)
     }
 
     /// The note changes when the file list changes, and each upload writes directly to its file.
@@ -545,7 +551,7 @@ fn old_expires(at: &Path) -> Option<u64> {
 impl Store {
     /// `first`: the limits until an admin changes them. `again`: seal every note once more (the master key was
     /// replaced, and what the one before sealed should not need it any longer).
-    pub fn open(data: &Path, keys: Arc<Keys>, first: Limits, min_free: u64, again: bool) -> Result<Store, String> {
+    pub fn open(data: &Path, keys: Arc<Keys>, first: Limits, min_free: u64, again: bool, anonymous_uploads: bool) -> Result<Store, String> {
         let dir = data.join("transfers");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{} can't be made: {e}", dir.display()))?;
         let limits_at = data.join("limits");
@@ -601,7 +607,7 @@ impl Store {
             let id = t.note().id;
             all.insert(id, Arc::new(t));
         }
-        let s = Store { dir, limits_at, keys, min_free, policy: Mutex::new(limits), all: Mutex::new(all), turns: Default::default(), old: Mutex::new(old), unread };
+        let s = Store { dir, limits_at, keys, min_free, anonymous_uploads, policy: Mutex::new(limits), all: Mutex::new(all), turns: Default::default(), old: Mutex::new(old), unread };
         s.remove_rest();
         if again && s.limits_at.exists() {
             s.save_policy(&lock(&s.policy)).map_err(|e| format!("{} can't be written: {e}", s.limits_at.display()))?;
@@ -690,7 +696,7 @@ impl Store {
 
     /// Whether this much more fits. (Asked in the person's turn, or two at once could each take the last of it.)
     fn fits(&self, people: &People, owner: &str, more: u64) -> Result<(), Why> {
-        if crate::room::most(&self.limits(), people.get(owner).as_ref()).is_some_and(|most| self.used_by(owner).saturating_add(more) > most) {
+        if owner != ANONYMOUS && crate::room::most(&self.limits(), people.get(owner).as_ref()).is_some_and(|most| self.used_by(owner).saturating_add(more) > most) {
             return Err(Why::OverQuota);
         }
         if self.room_for(more) { Ok(()) } else { Err(Why::NoRoom) }
@@ -851,6 +857,9 @@ impl Store {
         {
             let n = lock(&t.note);
             if n.personal_draft() {
+                if n.owner == ANONYMOUS && !self.anonymous_uploads {
+                    return Err(Why::SignIn);
+                }
                 // Checking progress must not keep an abandoned draft alive.
                 if t.delete_at() <= now() && lock(&t.held).is_empty() {
                     return Err(Why::Gone);
@@ -862,6 +871,21 @@ impl Store {
             }
         }
         Ok(t)
+    }
+
+    /// Only the page holding this draft's secret can extend it. Persist the timestamp
+    /// on the note so a restart restores heartbeats just like file activity.
+    pub fn heartbeat(&self, id: &str, token: &str) -> Result<(), Why> {
+        let t = self.senders(id, token)?;
+        let n = lock(&t.note);
+        if n.owner != ANONYMOUS || !n.personal_draft() || t.delete_at() <= now() {
+            return Err(Why::Gone);
+        }
+        File::options().write(true).open(t.path(NOTE))
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()))
+            .map_err(failed("a draft heartbeat couldn't be saved"))?;
+        t.touch();
+        Ok(())
     }
 
     /// The note as its sender may know it.
@@ -1489,7 +1513,7 @@ pub mod tests {
         let keys = Arc::new(Keys::open(&s.0, None, None, true).unwrap());
         let people = People::open(&s.0, keys.clone()).unwrap();
         people.came(&person("sam")).unwrap();
-        let store = Store::open(&s.0, keys, Limits { longest: WEEK, per_person, warn_at: 80, remove_old: true, double_after: Some(600) }, min_free, false).unwrap();
+        let store = Store::open(&s.0, keys, Limits { longest: WEEK, per_person, warn_at: 80, remove_old: true, double_after: Some(600) }, min_free, false, false).unwrap();
         There { store, people }
     }
 
@@ -1559,6 +1583,27 @@ pub mod tests {
         assert!(!again.first && again.new.is_empty() && again.note.keep == 60, "said twice");
         assert_eq!(a.name(&d, 1).err(), Some(Why::Bad), "it is finished");
         assert_eq!(a.read(&d.0, &key), bytes);
+    }
+
+    #[test]
+    fn only_a_valid_heartbeat_extends_an_anonymous_draft() {
+        let s = Scratch::new();
+        let mut a = there(&s, None, 0);
+        a.store.anonymous_uploads = true;
+        a.people.came(&Person { id: ANONYMOUS.into(), ..Default::default() }).unwrap();
+        let (id, token) = a.store.draft(&a.people, ANONYMOUS).unwrap();
+        let t = lock(&a.store.all)[&id].clone();
+        t.touched.store(now() - 500, Ordering::Relaxed);
+        let old = t.delete_at();
+        assert_eq!(a.store.heartbeat(&id, "wrong"), Err(Why::Gone));
+        assert_eq!(t.delete_at(), old);
+        a.store.heartbeat(&id, &token).unwrap();
+        assert!(t.delete_at() > old && t.delete_at().abs_diff(now() + 600) < 3);
+        assert_eq!(a.store.sweep(old), 0);
+        t.touched.store(now() - 600, Ordering::Relaxed);
+        assert_eq!(a.store.heartbeat(&id, &token), Err(Why::Gone));
+        assert_eq!(a.store.sweep(now()), 1);
+        assert!(!a.folder(&id).exists());
     }
 
     #[test]

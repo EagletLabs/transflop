@@ -64,6 +64,8 @@ pub const MOST_DOMAINS: usize = 200;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Config {
+    #[serde(default)]
+    pub anonymous_uploads: bool,
     /// What can be chosen without asking, and what is chosen at first.
     pub keeps: Vec<Keep>,
     pub usual_keep: Keep,
@@ -638,6 +640,8 @@ pub struct PersonUse {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Held {
+    #[serde(default)]
+    pub anonymous: bool,
     /// Not its real one, which is its link: only to decide about it and to delete it.
     pub id: String,
     pub what: What,

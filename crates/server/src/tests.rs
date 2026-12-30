@@ -831,3 +831,79 @@ fn another_master_key() {
     assert!(without(&data));
     assert_eq!(serve_on(data.clone(), &[]).get(&at).body, b"inhoud");
 }
+
+#[test]
+fn anonymous_uploads_are_opt_in_and_only_open_the_landing_page() {
+    let provider = sign_in::provider();
+    for enabled in [false, true] {
+        let mut settings = vec![("OIDC_EARLY_LOGIN", "true")];
+        if enabled {
+            settings.push(("ANONYMOUS_UPLOADS", "true"));
+        }
+        let s = provider.server_with(&settings);
+        let page = |path| s.ask("GET", path, &[("Accept", "text/html")], b"");
+        assert_eq!(s.get("/api/config").json::<Config>().anonymous_uploads, enabled);
+        if enabled {
+            assert_eq!(page("/").status, 200);
+        } else {
+            assert_eq!(page("/").header("Location"), ["/sign-in?to=%2F"]);
+            assert_eq!(s.post("/api/draft", &NewDraft::default()).why(), Why::SignIn);
+        }
+        assert_eq!(page("/mine").header("Location"), ["/sign-in?to=%2Fmine"]);
+        assert_eq!(page("/ask/abc").status, 200);
+        assert_eq!(page("/abc").status, 200);
+        assert_eq!(s.post("/api/draft?personal=1", &NewDraft::default()).why(), Why::SignIn);
+        assert_eq!(s.post("/api/mine", &()).why(), Why::SignIn);
+        assert_eq!(s.post("/api/ask", &terms(HOUR)).why(), Why::SignIn);
+    }
+}
+
+#[test]
+fn anonymous_tokens_are_isolated_and_cannot_name_recipients() {
+    let s = serve(&[("ANONYMOUS_UPLOADS", "true"), ("PER_PERSON", "1"), ("MAX_FILE_SIZE", "6")]);
+    let first = s.draft("");
+    let other = s.draft("");
+    assert_eq!(s.name(&first, &[("large", b"1234567")]).why(), Why::FileTooBig);
+    let keys = s.fill(&first, &[("small", b"secret")]);
+    let wrong = Draft { id: first.id.clone(), token: other.token.clone() };
+    assert_eq!(s.finish(&wrong, Some(terms(HOUR))).why(), Why::Gone);
+    assert_eq!(s.name(&wrong, &[("extra", b"a")]).why(), Why::Gone);
+    assert_eq!(s.draft_post(&wrong, &format!("/api/heartbeat?id={}", first.id), &()).why(), Why::Gone);
+    assert_eq!(s.open("", &first.id, "").why(), Why::Gone);
+    let admin = s.sign_in(Person { admin: true, ..person("sam") });
+    assert!(s.post_as(&admin, "/api/mine", &()).json::<Mine>().drafts.is_empty());
+    let publish = PublishDraft { id: first.id.clone(), keys: keys.clone(), terms: terms(HOUR) };
+    assert_eq!(s.post_as(&admin, "/api/publish-draft", &publish).why(), Why::Gone);
+    assert_eq!(s.post("/api/publish-draft", &publish).why(), Why::SignIn);
+    let named = Terms { who: Who::Named(vec!["sam".into()]), ..terms(HOUR) };
+    assert_eq!(s.finish(&first, Some(named)).why(), Why::SignIn);
+    assert_eq!(s.finish(&first, Some(terms(HOUR))).json::<Link>().id, first.id);
+    let rows = s.post_as(&admin, "/api/admin/transfers", &()).json::<Vec<Held>>();
+    assert_eq!(rows.iter().filter(|h| h.anonymous && h.finished).count(), 1);
+    assert!(s.app.log.read(None, 20).iter().any(|e| e.did == Did::Sent && e.who.is_empty()));
+    let off = serve_on(s.data.clone(), &[]);
+    assert_eq!(off.name(&other, &[("extra", b"a")]).why(), Why::SignIn);
+    assert_eq!(off.get(&format!("/d/{}/{}", first.id, keys[0])).body, b"secret");
+}
+
+#[test]
+fn only_anonymous_drafts_expire_after_ten_minutes_without_contact() {
+    let settings = [("ANONYMOUS_UPLOADS", "true")];
+    let s = serve(&settings);
+    let guest = s.draft("");
+    s.fill(&guest, &[("draft", b"draft")]);
+    let sam = s.sign_in(person("sam"));
+    let personal = s.draft(&sam);
+    s.fill(&personal, &[("personal", b"keep")]);
+    let beat = |d: &Draft| s.draft_post(d, &format!("/api/heartbeat?id={}", d.id), &());
+    assert_eq!(beat(&personal).why(), Why::Gone);
+    let before = crate::store::now();
+    assert!(beat(&guest).json::<bool>());
+    let after = crate::store::now();
+    let s = serve_on(s.data.clone(), &settings);
+    assert_eq!(s.app.store.sweep(before + 599), 0);
+    assert_eq!(s.app.store.sweep(after + 600), 1);
+    assert_eq!(s.finish(&guest, Some(terms(HOUR))).why(), Why::Gone);
+    assert_eq!(s.app.store.mine(&person("sam")).1.len(), 1);
+    assert_eq!(s.app.store.sweep(after + 6 * HOUR), 1);
+}

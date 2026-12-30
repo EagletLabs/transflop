@@ -286,7 +286,11 @@ impl Form {
                 ui.add_space(18.0);
                 self.with_password(ui, v, id);
                 ui.add_space(18.0);
-                encrypted(ui, v.t("encrypted"), v.t("encryptedMore"));
+                if v.me.is_none() {
+                    encrypted(ui, v.t("anonymousEncrypted"), v.t("anonymousEncryptedMore"));
+                } else {
+                    encrypted(ui, v.t("encrypted"), v.t("encryptedMore"));
+                }
             });
             perforation(ui);
             let mut go = false;
@@ -333,6 +337,9 @@ impl Form {
             WhoKind::Named => v.t("byNameMore"),
         };
         setting(ui, v.t("whoCanOpen"), more);
+        if v.me.is_none() {
+            return;
+        }
         let mut choices = vec![(WhoKind::Anyone, v.t("anyone").to_string()), (WhoKind::Named, v.t("byName").into())];
         if self.signed_in {
             choices.insert(1, (WhoKind::SignedIn, v.t("signedIn").into()));
