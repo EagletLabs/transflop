@@ -72,8 +72,8 @@ pub(super) enum Filter {
     Expiry(usize),
 }
 
-fn kind(h: &Held) -> usize {
-    match h.what {
+fn kind(what: What) -> usize {
+    match what {
         What::Files => 0,
         What::Received => 1,
         What::Text => 2,
@@ -106,7 +106,7 @@ impl Dashboard {
         let mut inventory = Inventory { at, ..Default::default() };
         for h in rows {
             inventory.files += h.files as u64;
-            for g in [&mut inventory.kind[kind(h)], &mut inventory.expiry[expiry(h, at)]] {
+            for g in [&mut inventory.kind[kind(h.what)], &mut inventory.expiry[expiry(h, at)]] {
                 g.count += 1;
                 g.bytes = g.bytes.saturating_add(h.size);
             }
@@ -117,7 +117,7 @@ impl Dashboard {
     pub(super) fn matches(&self, h: &Held) -> bool {
         match self.filter {
             None => true,
-            Some(Filter::Kind(k)) => kind(h) == k,
+            Some(Filter::Kind(k)) => kind(h.what) == k,
             Some(Filter::Expiry(k)) => expiry(h, self.inventory.at) == k,
         }
     }
@@ -222,9 +222,9 @@ pub(super) fn show(ui: &mut Ui, v: &View, s: &mut State, o: &Overview) -> bool {
             let mut selected = None;
             pair(ui, &[1.0, 1.0], |ui, i| {
                 let group = if i == 0 {
-                    breakdown(ui, v, "admin.mix", &inv.kind, Filter::Kind, d.filter)
+                    breakdown(ui, v, Breakdown::Kinds, &inv.kind, d.filter)
                 } else {
-                    breakdown(ui, v, "admin.expiry", &inv.expiry, Filter::Expiry, d.filter)
+                    breakdown(ui, v, Breakdown::Expiry, &inv.expiry, d.filter)
                 };
                 if group.is_some() {
                     selected = group;
@@ -460,11 +460,25 @@ impl Filter {
     }
 }
 
-fn breakdown(ui: &mut Ui, v: &View, title: &str, groups: &[Group], filter: fn(usize) -> Filter, selected: Option<Filter>) -> Option<Filter> {
+#[derive(Clone, Copy, PartialEq)]
+enum Breakdown {
+    Kinds,
+    Expiry,
+}
+
+fn breakdown(ui: &mut Ui, v: &View, chart: Breakdown, groups: &[Group], selected: Option<Filter>) -> Option<Filter> {
+    let (title, filter): (_, fn(usize) -> Filter) = match chart {
+        Breakdown::Kinds => ("admin.mix", Filter::Kind),
+        Breakdown::Expiry => ("admin.expiry", Filter::Expiry),
+    };
+    let measure = |g: &Group| match chart {
+        Breakdown::Kinds => g.count as f64,
+        Breakdown::Expiry => g.bytes as f64,
+    };
     let mut clicked = None;
     sheet(ui, |ui| {
         sheet_head(ui, v.t(title), v.t("admin.countSize"), |_| {});
-        let total = groups.iter().map(|g| g.bytes as f64).sum::<f64>().max(1.0);
+        let total = groups.iter().map(measure).sum::<f64>().max(1.0);
         for (i, g) in groups.iter().enumerate() {
             let choice = filter(i);
             let label = v.t(choice.key());
@@ -480,12 +494,20 @@ fn breakdown(ui: &mut Ui, v: &View, title: &str, groups: &[Group], filter: fn(us
                         }
                     },
                     |ui| {
-                        text(ui, format!("{}  ·  {}", g.count, v.words.size(g.bytes)), bold(FINE), pal().ink);
+                        let value = if chart == Breakdown::Kinds && (g.count == 0 || choice == Filter::Kind(kind(What::Request))) {
+                            g.count.to_string()
+                        } else {
+                            format!("{}  ·  {}", g.count, v.words.size(g.bytes))
+                        };
+                        text(ui, value, bold(FINE), pal().ink);
                     },
                 );
                 ui.add_space(5.0);
-                bar(ui, (g.bytes as f64 / total) as f32, selected == Some(choice));
+                bar(ui, (measure(g) / total) as f32, selected == Some(choice));
             });
+        }
+        if chart == Breakdown::Kinds {
+            sheet_foot(ui, v.t("admin.mixHelp"));
         }
     });
     clicked
