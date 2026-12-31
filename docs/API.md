@@ -139,6 +139,7 @@ finds no unique identity. The field is for display and can change at the next si
 | `/api/settings` | `{"keep", "lock", "mail"}`; `lock`: `"never"`, `"zips"`, `"always"`; `mail`: whether they get notices, `null` leaves it as it was | `true` |
 | `/api/zip-password` | `"…"` or `null` | `true` |
 | `/api/new-key` | `null` | `true`: a new key for this person ([ENCRYPTION.md](ENCRYPTION.md#replacing-a-persons-key)) |
+| `/api/automatic-sign-in` (anonymous uploads enabled) | `null` to begin, then the state string after the worker finishes | `[authorization_url, state]` to continue, `true` for a new session or `false` to leave the session unchanged |
 | `/api/sign-out` | `null` | `true` |
 
 `GET /sign-in?to=/path` starts signing in and comes back to that path.

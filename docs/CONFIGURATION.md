@@ -18,8 +18,19 @@ The server doesn't start without a key and a way to sign in.
 ## Anonymous file uploads
 
 `TRANSFER_ANONYMOUS_UPLOADS` defaults to `false`. Set it to `true` to open the upload page
-without an automatic sign-in, even with early or shared login enabled. Sign-in remains available.
-Use a matching browser bundle if you supply `TRANSFER_WEB`. No data migration is needed.
+without requiring sign-in. On each visit to `/`, the server checks the current session, then
+tries shared login if configured. Otherwise a browser worker requests OIDC `prompt=none`
+with the usual scopes and available cookies. It follows HTTP redirects on the authorization
+origin and back to Transfer. It never displays or runs a login page. The address stays intact.
+The normal session, admin group and directory checks apply on success.
+
+The page waits up to four seconds, then opens anonymously if there is no session. Blocked
+third-party cookies, unavailable providers, forms (including SAML auto-submit pages), extra
+origins, or a provider requiring interaction can all prevent automatic login. Manual sign-in
+remains available. Signing out suppresses automatic login for 12 hours or until manual
+sign-in succeeds. Public download and file request links do not make the attempt.
+The server supplies this behavior with the standard page or a separately built 0.1.19
+browser bundle. No new settings or data migration are needed.
 
 Anonymous senders can create links for anyone with the link. Password rules, expiry and
 download counts still apply. Named recipients, account management, text sharing and creating
