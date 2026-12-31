@@ -8,6 +8,7 @@
 //!
 //! What went wrong is logged in fixed words only: never what the provider or the browser sent.
 
+mod passive;
 pub(crate) mod shared;
 
 use crate::config::{Oidc, Settings};
@@ -45,9 +46,10 @@ const MOST_CLAIM: usize = 200;
 
 /// A sign-in on its way.
 struct Waiting {
-    // A worker follows redirects without rendering anything. The cross-site callback may
+    // A worker or sandboxed passive frame follows redirects. The cross-site callback may
     // have no Lax cookie, so only save its answer until the originating page proves ownership.
     automatic: bool,
+    passive: bool,
     reply: Option<Vec<(String, String)>>,
     /// The digest of the word in the cookie of the browser that began.
     browser: String,
@@ -166,11 +168,15 @@ fn automatic(req: &mut Request, app: &App, oidc: &Oidc) -> Result<Answer, Why> {
     let key = digest(&state);
     let begun = {
         let mut waiting = lock(&app.sessions.flow.waiting);
-        if !waiting.get(&key).is_some_and(|w| w.automatic) { return Ok(skip()) }
+        let Some(w) = waiting.get(&key).filter(|w| w.automatic) else { return Ok(skip()) };
+        if check_browser(req, app, &state, w).is_err() { return Ok(skip()) }
+        if w.passive && w.reply.is_none() {
+            return Ok(crate::api::json(200, &"pending"));
+        }
         waiting.remove(&key).unwrap()
     };
     let clear = app.sessions.cookie(req, &cookie_of(&state), "", 0);
-    let response = match begun.reply.as_deref().and_then(|reply| check_browser(req, app, &state, &begun).and_then(|()| exchange_claims(app, oidc, reply, &begun)).ok()) {
+    let response = match begun.reply.as_deref().and_then(|reply| exchange_claims(app, oidc, reply, &begun).ok()) {
         Some((who, ends)) => signed_in(req, app, who, ends, None, None),
         None => skip(),
     };
@@ -204,10 +210,17 @@ fn authorize(req: &Request, app: &App, oidc: &Oidc, to: &str, automatic: bool) -
         at.push(if at.contains('?') { '&' } else { '?' });
         at.push_str(&format!("{name}={}", encode(value)));
     }
-    flow.wait(&state, Waiting { automatic, reply: None, browser: digest(&browser), nonce, verifier, to: to.to_string(), began: now(), from: app.from(req) });
-    let cookie = app.sessions.cookie(req, &cookie_of(&state), &browser, if automatic { 30 } else { TAKES });
-    let response = if automatic {
+    let passive = if automatic {
         at.push_str("&prompt=none");
+        passive::attempt(&provider.agent, oidc, &at)
+    } else {
+        None
+    };
+    flow.wait(&state, Waiting { automatic, passive: passive.is_some(), reply: None, browser: digest(&browser), nonce, verifier, to: to.to_string(), began: now(), from: app.from(req) });
+    let cookie = app.sessions.cookie(req, &cookie_of(&state), &browser, if automatic { 30 } else { TAKES });
+    let response = if let Some(url) = passive {
+        crate::api::json(200, &(url, state, "passive"))
+    } else if automatic {
         crate::api::json(200, &(at, state))
     } else {
         go(&at)
@@ -708,6 +721,13 @@ pub fn check(settings: &Settings) -> Result<(), String> {
     if !safe(&oidc.public_url) || oidc.public_url.split_once("://").is_none_or(|(_, rest)| rest.contains(['/', '?'])) {
         return Err("TRANSFER_PUBLIC_URL must be like https://transfer.example.com, without a path (http:// only for this computer itself)".into());
     }
+    if let Some(endpoint) = oidc.passive_adfs.as_ref().filter(|_| settings.page.anonymous_uploads) {
+        if !safe(endpoint) || endpoint.contains('?') || !endpoint.ends_with("/adfs/ls")
+            || url::Url::parse(endpoint).is_err() || url::Url::parse(&oidc.issuer).is_err()
+        {
+            return Err("TRANSFER_OIDC_PASSIVE_ADFS_URL must be an ADFS endpoint ending in /adfs/ls".into());
+        }
+    }
     agent(oidc.ca_file.as_deref()).map_err(|e| format!("TRANSFER_OIDC_CA_FILE: {e}"))?;
     if settings.admin_group.is_none() {
         warning!("TRANSFER_ADMIN_GROUP isn't set: nobody is an admin");
@@ -721,7 +741,7 @@ pub mod tests {
     use serde_json::json;
 
     fn oidc() -> Oidc {
-        Oidc { issuer: "https://idp.example.com".into(), client_id: "transfer".into(), client_secret: "s".into(), public_url: "https://t.example.com".into(), ca_file: None, login_claim: "preferred_username".into(), trust_email: false, shared: None, early_login: false }
+        Oidc { issuer: "https://idp.example.com".into(), client_id: "transfer".into(), client_secret: "s".into(), public_url: "https://t.example.com".into(), ca_file: None, login_claim: "preferred_username".into(), trust_email: false, shared: None, early_login: false, passive_adfs: None }
     }
 
     fn token(claims: &Value) -> String {
@@ -828,7 +848,7 @@ pub mod tests {
     #[test]
     fn waiting_has_an_end() {
         let flow = Flow::default();
-        let one = |began| Waiting { automatic: false, reply: None, browser: String::new(), nonce: String::new(), verifier: String::new(), to: String::new(), began, from: "192.0.2.1".into() };
+        let one = |began| Waiting { automatic: false, passive: false, reply: None, browser: String::new(), nonce: String::new(), verifier: String::new(), to: String::new(), began, from: "192.0.2.1".into() };
         for n in 0..MOST_WAITING + 5 {
             lock(&flow.waiting).insert(n.to_string(), Waiting { from: n.to_string(), ..one(1000) });
         }

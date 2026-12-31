@@ -15,6 +15,7 @@ const PUBLIC: &str = "http://localhost:1";
 
 #[derive(Default)]
 struct Inside {
+    dex: Option<String>,
     /// Claims put in the place of the usual ones.
     claims: Value,
     /// Fields put in the place of the usual ones in the description.
@@ -66,6 +67,15 @@ pub fn provider() -> Provider {
                 let mut about = json!({ "issuer": me, "authorization_endpoint": format!("{me}/auth?a=1"), "token_endpoint": format!("{me}/token") });
                 put(&mut about, &i.about);
                 (200, about.to_string(), String::new())
+            } else if i.dex.is_some() && r.url().starts_with("/auth?") {
+                assert!(r.url().contains("prompt=none"));
+                i.dex = Some(format!("{me}{}", r.url()));
+                (302, "redirect".into(), "/auth/saml?example=1".into())
+            } else if r.url() == "/auth/saml?example=1" {
+                let xml = format!(r#"<AuthnRequest xmlns="urn:oasis:names:tc:SAML:2.0:protocol" ID="abc" Destination="https://login.example/adfs/ls" AssertionConsumerServiceURL="{me}/callback"></AuthnRequest>"#);
+                let request = base64::engine::general_purpose::STANDARD.encode(xml);
+                let form = format!(r#"<form method="post" action="https://login.example/adfs/ls"><input name="SAMLRequest" value="{request}"><input name="RelayState" value="abc"></form>"#);
+                (200, form, String::new())
             } else if r.url() == "/token" {
                 i.exchanges += 1;
                 let mut form = String::new();
@@ -510,4 +520,34 @@ fn automatic_sign_in_fails_closed_without_a_matching_browser_and_code() {
         assert!(!done.json::<bool>() && cookies(&done).is_empty() && done.header("Location").is_empty());
     }
     assert_eq!(p.exchanges(), 0);
+}
+
+#[test]
+fn dex_passive_sign_in_waits_for_the_callback_and_the_originating_browser() {
+    let p = provider();
+    p.inside.lock().unwrap().dex = Some(String::new());
+    let endpoint = "https://login.example/adfs/ls";
+    let s = p.server_with(&[("ANONYMOUS_UPLOADS", "true"), ("OIDC_PASSIVE_ADFS_URL", endpoint)]);
+    let api = "/api/automatic-sign-in";
+    let start = s.post_as("", api, &());
+    let (url, state, kind) = start.json::<(String, String, String)>();
+    assert_eq!(kind, "passive");
+    assert!(url.starts_with(&format!("{endpoint}?SAMLRequest=")));
+    let browser = cookies(&start);
+    assert_eq!(s.post_as(&browser, api, &state).json::<String>(), "pending");
+    let at = p.inside.lock().unwrap().dex.clone().unwrap();
+    let (callback, expected) = p.visit(&at);
+    assert_eq!(state, expected);
+    assert!(cookies(&s.get(&callback)).is_empty());
+    assert!(!s.post_as("", api, &state).json::<bool>());
+    assert_eq!(p.exchanges(), 0);
+    let done = s.post_as(&browser, api, &state);
+    assert!(signed_in(&s, &cookies(&done)));
+    assert!(!s.post_as(&browser, api, &state).json::<bool>());
+    assert_eq!(p.exchanges(), 1);
+    let policy = |path| s.get(path).header("Content-Security-Policy")[0].to_owned();
+    assert!(policy("/").contains("https://login.example"));
+    assert!(!policy("/ask/example").contains("frame-src"));
+    assert!(!policy("/example").contains("frame-src"));
+    assert!(!s.get("/sign-in").header("Location")[0].contains("prompt=none"));
 }

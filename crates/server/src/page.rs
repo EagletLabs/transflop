@@ -91,12 +91,19 @@ pub fn send(req: Request, app: &App, path: &str) {
     };
     let index = name == "index.html";
     let language = app.settings.pinned_language.map_or("", |lang| lang.code());
+    let mut policy = CSP.to_string();
+    if let Some(oidc) = app.settings.oidc.as_ref().filter(|_| automatic) {
+        if let Some(endpoint) = &oidc.passive_adfs {
+            let origin = |url: &str| url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+            policy.push_str(&format!("; frame-src 'self' {} {}", origin(&oidc.issuer), origin(endpoint)));
+        }
+    }
     let suffix = if automatic { "-automatic" } else { "" };
     let tag = format!("\"{}{suffix}\"", if index { mark(&app.settings.web, &brand.stamp, language) } else { own });
     let same = asked(&req, "If-None-Match").is_some_and(|m| m.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
     let dress = |r: Response<Box<dyn std::io::Read + Send>>| {
         let r = r.with_header(header("ETag", &tag)).with_header(header("Cache-Control", "no-cache")).with_header(header("Vary", "Accept-Encoding"));
-        if index { r.with_header(header("Content-Security-Policy", CSP)) } else { r }
+        if index { r.with_header(header("Content-Security-Policy", &policy)) } else { r }
     };
     if same {
         respond(req, dress(Response::empty(304).boxed()));
