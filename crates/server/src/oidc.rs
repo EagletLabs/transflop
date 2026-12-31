@@ -45,10 +45,13 @@ const MOST_PATH: usize = 500;
 const MOST_CLAIM: usize = 200;
 
 /// A sign-in on its way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode { Manual, Automatic, Test }
+
 struct Waiting {
     // A worker or sandboxed passive frame follows redirects. The cross-site callback may
     // have no Lax cookie, so only save its answer until the originating page proves ownership.
-    automatic: bool,
+    mode: Mode,
     passive: bool,
     reply: Option<Vec<(String, String)>>,
     /// The digest of the word in the cookie of the browser that began.
@@ -81,11 +84,18 @@ pub struct Flow {
     told: AtomicBool,
 }
 
+pub(crate) fn test_enabled(app: &App) -> bool {
+    app.settings.page.anonymous_uploads && app.settings.oidc.as_ref().is_some_and(|o| o.passive_adfs.is_some())
+}
+
 /// Answers its own routes under `/api/`; None: not one of them. (`api.rs` asked for a `POST` with `HEADER` already.)
 pub fn answer(req: &mut Request, app: &App, path: &str) -> Option<Result<Answer, Why>> {
+    if path == "/api/sign-in-test" && test_enabled(app) {
+        return Some(automatic(req, app, app.settings.oidc.as_ref()?, Mode::Test));
+    }
     if path == "/api/automatic-sign-in" && app.settings.page.anonymous_uploads {
         let oidc = app.settings.oidc.as_ref()?;
-        return Some(automatic(req, app, oidc));
+        return Some(automatic(req, app, oidc, Mode::Automatic));
     }
     if path != "/api/sign-out" {
         return None;
@@ -149,48 +159,67 @@ fn begin(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request>
         return None;
     }
     let Some(oidc) = &app.settings.oidc else { return Some(req) };
-    match authorize(&req, app, oidc, to, false) {
+    match authorize(&req, app, oidc, to, Mode::Manual) {
         Ok(response) => { respond(req, response); }
         Err((status, why)) => sorry(req, app, status, why, to, None),
     }
     None
 }
 
-fn automatic(req: &mut Request, app: &App, oidc: &Oidc) -> Result<Answer, Why> {
+fn automatic(req: &mut Request, app: &App, oidc: &Oidc, mode: Mode) -> Result<Answer, Why> {
     let state: Option<String> = crate::api::read(req)?;
-    let skip = || crate::api::json(200, &false);
-    if app.sessions.word(req, SIGNED_OUT).is_some() || app.sessions.person(req).is_some() {
-        return Ok(skip());
+    let test = mode == Mode::Test;
+    let failed = |reason: &'static str| {
+        if test {
+            info!("passive sign-in test: {reason}");
+            crate::api::json(200, &reason)
+        } else {
+            crate::api::json(200, &false)
+        }
+    };
+    if !test && (app.sessions.word(req, SIGNED_OUT).is_some() || app.sessions.person(req).is_some()) {
+        return Ok(failed("skip"));
     }
     let Some(state) = state else {
-        return Ok(authorize(req, app, oidc, "/", true).unwrap_or_else(|_| skip()));
+        return Ok(authorize(req, app, oidc, "/", mode).unwrap_or_else(|_| failed("provider")));
     };
     let key = digest(&state);
     let begun = {
         let mut waiting = lock(&app.sessions.flow.waiting);
-        let Some(w) = waiting.get(&key).filter(|w| w.automatic) else { return Ok(skip()) };
-        if check_browser(req, app, &state, w).is_err() { return Ok(skip()) }
+        let Some(w) = waiting.get(&key).filter(|w| w.mode == mode) else { return Ok(failed("expired")) };
+        if check_browser(req, app, &state, w).is_err() { return Ok(failed("cookie")) }
         if w.passive && w.reply.is_none() {
             return Ok(crate::api::json(200, &"pending"));
         }
         waiting.remove(&key).unwrap()
     };
     let clear = app.sessions.cookie(req, &cookie_of(&state), "", 0);
-    let response = match begun.reply.as_deref().and_then(|reply| exchange_claims(app, oidc, reply, &begun).ok()) {
-        Some((who, ends)) => signed_in(req, app, who, ends, None, None),
-        None => skip(),
+    let response = match begun.reply.as_deref() {
+        Some(reply) if test && value(reply, "error").is_some() => failed("refused"),
+        Some(reply) => match exchange_claims(app, oidc, reply, &begun) {
+            Ok((who, _)) if test => {
+                info!("passive sign-in test: verified");
+                crate::api::json(200, &serde_json::json!({
+                    "name": who.name, "email": who.email, "admin": who.admin
+                }))
+            }
+            Ok((who, ends)) => signed_in(req, app, who, ends, None, None),
+            Err(_) => failed("identity"),
+        },
+        None => failed("timeout"),
     };
     Ok(response.with_header(clear))
 }
 
-fn authorize(req: &Request, app: &App, oidc: &Oidc, to: &str, automatic: bool) -> Result<Answer, (u16, &'static str)> {
+fn authorize(req: &Request, app: &App, oidc: &Oidc, to: &str, mode: Mode) -> Result<Answer, (u16, &'static str)> {
+    let automatic = mode != Mode::Manual;
     let flow = &app.sessions.flow;
     let provider = flow.provider(oidc).map_err(|why| (502, why))?;
-    if let Some(shared) = &oidc.shared {
+    if let Some(shared) = oidc.shared.as_ref().filter(|_| mode != Mode::Test) {
         if let Some((claims, binding)) = shared.authenticate(req, oidc, &provider)
             .filter(|(claims, _)| shared_claims_sufficient(app, oidc, claims))
         {
-            let (who, ends) = identify(app, oidc, claims)?;
+            let (who, ends) = identify(app, oidc, claims, true)?;
             return Ok(signed_in(req, app, who, ends, (!automatic).then_some(to), Some(binding)));
         }
     }
@@ -216,7 +245,12 @@ fn authorize(req: &Request, app: &App, oidc: &Oidc, to: &str, automatic: bool) -
     } else {
         None
     };
-    flow.wait(&state, Waiting { automatic, passive: passive.is_some(), reply: None, browser: digest(&browser), nonce, verifier, to: to.to_string(), began: now(), from: app.from(req) });
+    if mode == Mode::Test && passive.is_none() {
+        info!("passive sign-in test: no compatible handoff");
+        return Ok(crate::api::json(200, &"handoff"));
+    }
+    if mode == Mode::Test { info!("passive sign-in test: request prepared"); }
+    flow.wait(&state, Waiting { mode, passive: passive.is_some(), reply: None, browser: digest(&browser), nonce, verifier, to: to.to_string(), began: now(), from: app.from(req) });
     let cookie = app.sessions.cookie(req, &cookie_of(&state), &browser, if automatic { 30 } else { TAKES });
     let response = if let Some(url) = passive {
         crate::api::json(200, &(url, state, "passive"))
@@ -248,7 +282,7 @@ fn back(req: Request, app: &App, asked: &[(String, String)]) -> Option<Request> 
     let state = value(asked, "state").unwrap_or("");
     let mut waiting = lock(&app.sessions.flow.waiting);
     let key = digest(state);
-    if let Some(w) = waiting.get_mut(&key).filter(|w| w.automatic) {
+    if let Some(w) = waiting.get_mut(&key).filter(|w| w.mode != Mode::Manual) {
         // Never set a session on this cross-site request or follow it to the app.
         if w.reply.is_none() && req.url().len() <= 8192 {
             w.reply = Some(asked.to_vec());
@@ -290,7 +324,7 @@ fn signed_in(req: &Request, app: &App, who: Person, ends: u64, to: Option<&str>,
 
 /// Who came back, and until when the provider vouches for them.
 fn check_browser(req: &Request, app: &App, state: &str, begun: &Waiting) -> Result<(), (u16, &'static str)> {
-    if begun.began + (if begun.automatic { 30 } else { TAKES }) <= now() {
+    if begun.began + (if begun.mode != Mode::Manual { 30 } else { TAKES }) <= now() {
         return Err((400, "its state isn't known, any more or at all"));
     }
     if app.sessions.word(req, &cookie_of(state)).map(digest).as_ref() != Some(&begun.browser) {
@@ -312,11 +346,11 @@ fn exchange_claims(app: &App, oidc: &Oidc, asked: &[(String, String)], begun: &W
     let code = value(asked, "code").filter(|c| !c.is_empty()).ok_or((400, "no code came with it"))?;
     let token = exchange(&provider, oidc, code, &begun.verifier).map_err(|e| (502, e))?;
     let claims = read_token(&token, oidc, &begun.nonce, now()).map_err(|e| (502, e))?;
-    identify(app, oidc, claims)
+    identify(app, oidc, claims, begun.mode != Mode::Test)
 }
 
-fn identify(app: &App, oidc: &Oidc, claims: Value) -> Result<(Person, u64), (u16, &'static str)> {
-    if !app.sessions.flow.told.swap(true, Ordering::Relaxed) {
+fn identify(app: &App, oidc: &Oidc, claims: Value, persist: bool) -> Result<(Person, u64), (u16, &'static str)> {
+    if persist && !app.sessions.flow.told.swap(true, Ordering::Relaxed) {
         info!("the provider's claims are: {}", claim_names(&claims));
         if said(&claims, &oidc.login_claim).is_none() {
             warning!("the claim of TRANSFER_OIDC_LOGIN_CLAIM isn't one of them (or has no name in it): the e-mail address is used instead");
@@ -343,6 +377,7 @@ fn identify(app: &App, oidc: &Oidc, claims: Value) -> Result<(Person, u64), (u16
                     who.name = name;
                 }
             }
+            if !persist { return Ok((who, ends)) }
             app.people.join(&mut who, bare(&oidc.issuer), usernames).map_err(|e| match e.kind() {
                 std::io::ErrorKind::PermissionDenied => (403, "the linked account could not be verified"),
                 _ => (500, "a profile can't be kept"),
@@ -360,7 +395,9 @@ fn identify(app: &App, oidc: &Oidc, claims: Value) -> Result<(Person, u64), (u16
             }
         }
     }
-    app.people.came(&who).map_err(|_| (500, "a profile can't be kept"))?;
+    if persist {
+        app.people.came(&who).map_err(|_| (500, "a profile can't be kept"))?;
+    }
     Ok((who, ends))
 }
 
@@ -848,7 +885,7 @@ pub mod tests {
     #[test]
     fn waiting_has_an_end() {
         let flow = Flow::default();
-        let one = |began| Waiting { automatic: false, passive: false, reply: None, browser: String::new(), nonce: String::new(), verifier: String::new(), to: String::new(), began, from: "192.0.2.1".into() };
+        let one = |began| Waiting { mode: Mode::Manual, passive: false, reply: None, browser: String::new(), nonce: String::new(), verifier: String::new(), to: String::new(), began, from: "192.0.2.1".into() };
         for n in 0..MOST_WAITING + 5 {
             lock(&flow.waiting).insert(n.to_string(), Waiting { from: n.to_string(), ..one(1000) });
         }

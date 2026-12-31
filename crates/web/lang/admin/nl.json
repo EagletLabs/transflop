@@ -12,6 +12,7 @@
  "admin.old": "%% transfers van de vorige versie staan nog op de schijf.",
  "admin.oldGo": "Ze kunnen niet meer worden geopend. Ze worden automatisch verwijderd zodra ze verlopen, na maximaal een week.",
  "admin.oldStay": "Ze kunnen niet meer worden geopend en zijn niet versleuteld. Bij Instellingen kunt u ze automatisch laten verwijderen.",
+ "admin.signInTest": "Automatisch inloggen testen",
  "admin.overview": "Overzicht",
  "admin.users": "Gebruikers",
  "admin.data": "Gegevens",

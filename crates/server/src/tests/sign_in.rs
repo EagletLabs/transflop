@@ -551,3 +551,60 @@ fn dex_passive_sign_in_waits_for_the_callback_and_the_originating_browser() {
     assert!(!policy("/example").contains("frame-src"));
     assert!(!s.get("/sign-in").header("Location")[0].contains("prompt=none"));
 }
+
+#[test]
+fn sign_in_test_is_gated_localized_and_never_uses_the_normal_session() {
+    let p = provider();
+    let api = "/api/sign-in-test";
+    let pin = ("OIDC_PASSIVE_ADFS_URL", "https://login.example/adfs/ls");
+    let anon = ("ANONYMOUS_UPLOADS", "true");
+    for settings in [vec![], vec![pin], vec![anon]] {
+        let s = p.server_with(&settings);
+        assert_ne!(s.post_as("", api, &()).status, 200);
+        let page = s.get("/sign-in-test");
+        assert!(!String::from_utf8_lossy(&page.body).contains("sign-in-test.js"));
+        if settings == [anon] {
+            assert_eq!(page.status, 404);
+            assert!(String::from_utf8_lossy(&page.body).contains("TRANSFER_OIDC_PASSIVE_ADFS_URL"));
+        }
+    }
+    let s = p.server_with(&[anon, pin]);
+    for lang in transflop_shared::lang::Lang::ALL {
+        let cookie = format!("lang={}", lang.code());
+        let page = s.get_as(&cookie, "/sign-in-test");
+        assert_eq!(page.header("Cache-Control"), ["no-store"]);
+        let html = String::from_utf8(page.body).unwrap();
+        assert!(html.contains(&format!("lang=\"{}\"", lang.code())));
+        assert!(html.contains("sign-in-test.js") && !html.contains("{title}"));
+        let js = s.get_as(&cookie, "/sign-in-test.js");
+        assert_eq!(js.status, 200);
+        assert_eq!(js.header("Cache-Control"), ["no-store"]);
+    }
+    let session = come(&p, &s, json!({"sub":"existing", "name":"Original"}), "");
+    p.inside.lock().unwrap().dex = Some(String::new());
+    p.inside.lock().unwrap().claims = json!({"sub":"test", "name":"Other", "groups":["transfer-admins"]});
+    assert_eq!(s.ask("POST", api, &[], b"null").status, 400);
+    for current in [&session[..], "transfer-signed-out=1", ""] {
+        let start = s.post_as(current, api, &());
+        let (_, state, kind) = start.json::<(String, String, String)>();
+        assert_eq!(kind, "passive");
+        let cookie = format!("{}; {current}", cookies(&start));
+        let at = p.inside.lock().unwrap().dex.clone().unwrap();
+        let callback = p.visit(&at).0;
+        assert_eq!(s.post_as("", api, &state).json::<String>(), "cookie");
+        assert_eq!(s.post_as(&cookie, api, &state).json::<String>(), "pending");
+        assert!(s.get(&callback).header("Set-Cookie").is_empty());
+        assert!(!s.post_as(&cookie, "/api/automatic-sign-in", &state).json::<bool>());
+        let done = s.post_as(&cookie, api, &state);
+        assert_eq!(done.json::<Value>(), json!({"name":"Other","email":"sam@example.com","admin":true}));
+        assert_eq!(done.header("Cache-Control"), ["no-store"]);
+        assert!(done.header("Set-Cookie").iter().all(|c| c.starts_with("transfer-in-") && c.contains("Max-Age=0")));
+        assert_eq!(s.post_as(&cookie, api, &state).json::<String>(), "expired");
+        assert_eq!(s.app.people.all().len(), 1);
+        assert_eq!(who(&s, &session).unwrap().name, "Original");
+    }
+    let start = s.post_as("", api, &());
+    let (_, state, _) = start.json::<(String, String, String)>();
+    s.get(&format!("/oidc-callback?state={state}&error=access_denied&error_description=private"));
+    assert_eq!(s.post_as(&cookies(&start), api, &state).json::<String>(), "refused");
+}

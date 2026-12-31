@@ -49,6 +49,20 @@ if ADFS needs an interactive Windows authentication challenge. ADFS can answer
 anonymous and can still sign in manually. Test the actual browser and ADFS policies
 before enabling this option. It does not configure Windows integrated authentication.
 
+**Test a fresh ADFS sign-in.** Open `/sign-in-test` or use the link in Admin. The
+test requires both anonymous uploads and the passive ADFS URL. It bypasses the
+Transfer and shared sessions and local sign-out. It reports the name, email and
+admin group result without signing the visitor in, signing them out, or saving
+a profile. The page uses the configured language or the visitor's language cookie.
+The browser checks network access to both login origins without credentials.
+
+ADFS sends its SAML response directly to Dex. Transfer cannot see the response
+or the ADFS cookies in the frame. A missing session, blocked cookie and a
+provider failure without an OIDC callback can look identical. Sign in once
+manually and reopen the same link. A missing Transfer test cookie is reported
+separately. The app logs only fixed outcome labels. As for manual login, exclude
+`/oidc-callback` query strings from reverse proxy logs.
+
 Anonymous senders can create links for anyone with the link. Password rules, expiry and
 download counts still apply. Named recipients, account management, text sharing and creating
 file requests require sign-in. Public downloads and replies to file requests work with either

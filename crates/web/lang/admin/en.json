@@ -12,6 +12,7 @@
  "admin.old": "%% transfers of the previous version are still on the disk.",
  "admin.oldGo": "This can't be opened any more, and is deleted when its time is over, after a week at most.",
  "admin.oldStay": "This can't be opened any more, and isn't encrypted. Under Limits you can have it cleaned up.",
+ "admin.signInTest": "Test automatic sign-in",
  "admin.overview": "Overview",
  "admin.users": "Users",
  "admin.data": "Data",

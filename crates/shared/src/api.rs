@@ -489,6 +489,8 @@ fn yes() -> bool {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Overview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in_test: bool,
     /// Distinct profiles with at least one unexpired server session.
     #[serde(default)]
     pub signed_in: Option<usize>,
