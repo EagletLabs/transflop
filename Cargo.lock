@@ -3017,7 +3017,7 @@ checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 
 [[package]]
 name = "transflop-server"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -3048,7 +3048,7 @@ dependencies = [
 
 [[package]]
 name = "transflop-shared"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3056,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "transflop-web"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "eframe",
  "egui",
