@@ -44,9 +44,46 @@ fn mark(web: &Path, branding: &str, language: &str) -> String {
     all.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+// Keep the diagnostic independent of the canvas and any existing sign-in.
+// Only fixed bundled translations go into markup. Identity fields are text nodes.
+fn sign_in_test(req: Request, app: &App, script: bool) {
+    let language = crate::sessions::language(&req, app);
+    let labels: std::collections::BTreeMap<&str, [&str; 5]> =
+        serde_json::from_str(include_str!("sign-in-test.json")).expect("bundled sign-in test labels");
+    let words: std::collections::BTreeMap<_, _> = labels.into_iter().map(|(key, values)| (key, language.pick(values))).collect();
+    let enabled = crate::oidc::test_enabled(app);
+    let response = if script && enabled {
+        let js = format!("const words = {};\n{}", serde_json::to_string(&words).unwrap(), include_str!("sign-in-test.js"));
+        Response::from_string(js).with_header(header("Content-Type", content_type("test.js")))
+    } else {
+        let origin = |url: &str| url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+        let oidc = app.settings.oidc.as_ref();
+        let provider = oidc.map(|o| origin(&o.issuer)).unwrap_or_default();
+        let adfs = oidc.and_then(|o| o.passive_adfs.as_deref()).map(origin).unwrap_or_default();
+        let policy = if enabled {
+            format!("{}; frame-src 'self' {provider} {adfs}", CSP.replace("connect-src 'self'", &format!("connect-src 'self' {provider} {adfs}")))
+        } else {
+            CSP.to_owned()
+        };
+        let mut html = include_str!("sign-in-test.html").replace("{lang}", language.code())
+            .replace("{provider}", &provider).replace("{adfs}", &adfs)
+            .replace("{script}", if enabled { r#"<script type="module" src="/sign-in-test.js"></script>"# } else { "" })
+            .replace("{initial}", words[if enabled { "initial" } else { "disabled" }]);
+        for key in ["title", "note", "hint", "login", "home"] {
+            html = html.replace(&format!("{{{key}}}"), words[key]);
+        }
+        Response::from_string(html).with_status_code(if enabled { 200 } else { 404 })
+            .with_header(header("Content-Type", content_type("test.html"))).with_header(header("Content-Security-Policy", &policy))
+    };
+    respond(req, response.with_header(header("Cache-Control", "no-store")));
+}
+
 /// Sends a file of the page. An address that is no file is a transfer's (`/k3v9…`) or `/admin`: the page itself,
 /// which finds out what to show.
 pub fn send(req: Request, app: &App, path: &str) {
+    if app.settings.page.anonymous_uploads && matches!(path, "/sign-in-test" | "/sign-in-test.js") {
+        return sign_in_test(req, app, path.ends_with(".js"));
+    }
     let automatic = app.settings.page.anonymous_uploads && app.settings.oidc.is_some();
     if automatic && matches!(path, "/automatic.js" | "/automatic-worker.js") {
         let worker = path == "/automatic-worker.js";
@@ -91,12 +128,19 @@ pub fn send(req: Request, app: &App, path: &str) {
     };
     let index = name == "index.html";
     let language = app.settings.pinned_language.map_or("", |lang| lang.code());
+    let mut policy = CSP.to_string();
+    if let Some(oidc) = app.settings.oidc.as_ref().filter(|_| automatic) {
+        if let Some(endpoint) = &oidc.passive_adfs {
+            let origin = |url: &str| url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default();
+            policy.push_str(&format!("; frame-src 'self' {} {}", origin(&oidc.issuer), origin(endpoint)));
+        }
+    }
     let suffix = if automatic { "-automatic" } else { "" };
     let tag = format!("\"{}{suffix}\"", if index { mark(&app.settings.web, &brand.stamp, language) } else { own });
     let same = asked(&req, "If-None-Match").is_some_and(|m| m.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
     let dress = |r: Response<Box<dyn std::io::Read + Send>>| {
         let r = r.with_header(header("ETag", &tag)).with_header(header("Cache-Control", "no-cache")).with_header(header("Vary", "Accept-Encoding"));
-        if index { r.with_header(header("Content-Security-Policy", CSP)) } else { r }
+        if index { r.with_header(header("Content-Security-Policy", &policy)) } else { r }
     };
     if same {
         respond(req, dress(Response::empty(304).boxed()));

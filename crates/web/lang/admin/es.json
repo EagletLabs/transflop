@@ -12,6 +12,7 @@
  "admin.old": "Quedan %% transferencias de la versión anterior.",
  "admin.oldGo": "Ya no se pueden abrir. Se eliminarán al caducar, como máximo en una semana.",
  "admin.oldStay": "Ya no se pueden abrir y no están cifrados. Active el borrado en «Límites».",
+ "admin.signInTest": "Probar el inicio de sesión automático",
  "admin.overview": "Resumen",
  "admin.users": "Usuarios",
  "admin.data": "Datos",

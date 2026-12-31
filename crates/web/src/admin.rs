@@ -1272,6 +1272,12 @@ impl Screen for Admin {
             }
             return;
         };
+        if o.sign_in_test {
+            if link(ui, v.t("admin.signInTest"), USUAL).clicked() {
+                net::open_tab("/sign-in-test");
+            }
+            ui.add_space(12.0);
+        }
         let above = ui.cursor().min.y;
         Self::to_know(ui, v, s, &o);
         if ui.cursor().min.y > above {
@@ -1353,7 +1359,7 @@ mod tests {
 
     fn empty() -> Overview {
         let limits = Limits { longest: 604_800, per_person: None, warn_at: 80, remove_old: true, double_after: Some(600) };
-        Overview { signed_in: None, activity: None, used: 0, disk: 50 << 30, free: 40 << 30, transfers: 0, going: 0, days: vec![(net::now() / DAY * DAY, 0)], wishes: vec![], rooms: vec![], people: vec![], limits, mail: None }
+        Overview { sign_in_test: false, signed_in: None, activity: None, used: 0, disk: 50 << 30, free: 40 << 30, transfers: 0, going: 0, days: vec![(net::now() / DAY * DAY, 0)], wishes: vec![], rooms: vec![], people: vec![], limits, mail: None }
     }
 
     fn busy() -> Admin {

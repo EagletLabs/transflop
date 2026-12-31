@@ -12,6 +12,7 @@
  "admin.old": "Il reste %% transferts de la version précédente.",
  "admin.oldGo": "Ouverture impossible. Suppression à l'expiration, au plus tard dans une semaine.",
  "admin.oldStay": "Ces données ne sont plus accessibles et ne sont pas chiffrées. Activez le nettoyage dans « Limites ».",
+ "admin.signInTest": "Tester la connexion automatique",
  "admin.overview": "Vue d’ensemble",
  "admin.users": "Utilisateurs",
  "admin.data": "Données",

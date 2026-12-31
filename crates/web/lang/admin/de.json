@@ -12,6 +12,7 @@
  "admin.old": "%% Transfers der Vorversion sind noch vorhanden.",
  "admin.oldGo": "Kein Zugriff mehr möglich. Löschung bei Ablauf, spätestens nach einer Woche.",
  "admin.oldStay": "Kein Zugriff mehr möglich. Die Daten sind unverschlüsselt. Unter „Limits“ können Sie sie löschen lassen.",
+ "admin.signInTest": "Automatische Anmeldung testen",
  "admin.overview": "Übersicht",
  "admin.users": "Nutzer",
  "admin.data": "Daten",

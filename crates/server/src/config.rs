@@ -96,6 +96,7 @@ pub struct Oidc {
     pub trust_email: bool,
     pub shared: Option<std::sync::Arc<crate::oidc::shared::Config>>,
     pub early_login: bool,
+    pub passive_adfs: Option<String>,
 }
 
 /// The mail server, and who it is for.
@@ -265,6 +266,7 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
             ca_file: text("OIDC_CA_FILE").map(Into::into),
             login_claim: text("OIDC_LOGIN_CLAIM").unwrap_or_else(|| "preferred_username".into()),
             trust_email: yes("OIDC_TRUST_EMAIL")?,
+            passive_adfs: text("OIDC_PASSIVE_ADFS_URL"),
             early_login: yes("OIDC_EARLY_LOGIN")? || shared.is_some(),
             shared: shared.map(std::sync::Arc::new),
         }),

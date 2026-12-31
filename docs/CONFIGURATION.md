@@ -19,7 +19,7 @@ The server doesn't start without a key and a way to sign in.
 
 `TRANSFER_ANONYMOUS_UPLOADS` defaults to `false`. Set it to `true` to open the upload page
 without requiring sign-in. On each visit to `/`, the server checks the current session, then
-tries shared login if configured. Otherwise a browser worker requests OIDC `prompt=none`
+tries shared login if configured. By default a browser worker then requests OIDC `prompt=none`
 with the usual scopes and available cookies. It follows HTTP redirects on the authorization
 origin and back to Transfer. It never displays or runs a login page. The address stays intact.
 The normal session, admin group and directory checks apply on success.
@@ -30,7 +30,38 @@ origins, or a provider requiring interaction can all prevent automatic login. Ma
 remains available. Signing out suppresses automatic login for 12 hours or until manual
 sign-in succeeds. Public download and file request links do not make the attempt.
 The server supplies this behavior with the standard page or a separately built 0.1.19
-browser bundle. No new settings or data migration are needed.
+browser bundle. No data migration is needed.
+
+**Optional passive ADFS sign-in through Dex.** With anonymous uploads enabled,
+set `TRANSFER_OIDC_PASSIVE_ADFS_URL` to the exact trusted connector endpoint
+(e.g. `https://login.example.org/adfs/ls`) only if ADFS honors SAML `IsPassive`.
+Leave it unset for other providers. The server recognizes Dex's single-connector
+`/auth` → `/auth/saml` handoff with an unsigned POST request for that destination
+and the issuer's `/callback`. It sets `IsPassive="true"` and sends the browser
+a SAML HTTP-Redirect URL. Unrecognized handoffs retain the worker behavior.
+
+A hidden sandboxed frame lets ADFS post its response back to Dex. The upload page
+never redirects. Dex still validates the assertion. Transfer exchanges the OIDC code
+only after the initiating browser presents its flow cookie. The browser must permit
+the ADFS session cookie in that frame. A Windows login alone may be insufficient
+if ADFS needs an interactive Windows authentication challenge. ADFS can answer
+`NoPassive`, which Dex can log as a failed callback (HTTP 500). The visitor stays
+anonymous and can still sign in manually. Test the actual browser and ADFS policies
+before enabling this option. It does not configure Windows integrated authentication.
+
+**Test a fresh ADFS sign-in.** Open `/sign-in-test` or use the link in Admin. The
+test requires both anonymous uploads and the passive ADFS URL. It bypasses the
+Transfer and shared sessions and local sign-out. It reports the name, email and
+admin group result without signing the visitor in, signing them out, or saving
+a profile. The page uses the configured language or the visitor's language cookie.
+The browser checks network access to both login origins without credentials.
+
+ADFS sends its SAML response directly to Dex. Transfer cannot see the response
+or the ADFS cookies in the frame. A missing session, blocked cookie and a
+provider failure without an OIDC callback can look identical. Sign in once
+manually and reopen the same link. A missing Transfer test cookie is reported
+separately. The app logs only fixed outcome labels. As for manual login, exclude
+`/oidc-callback` query strings from reverse proxy logs.
 
 Anonymous senders can create links for anyone with the link. Password rules, expiry and
 download counts still apply. Named recipients, account management, text sharing and creating
