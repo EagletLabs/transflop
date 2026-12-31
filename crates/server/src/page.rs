@@ -9,6 +9,9 @@ use tiny_http::{Request, Response};
 // Serve the scheduler even when TRANSFER_WEB points at a separately packaged canvas application.
 const MAINTENANCE: &str = include_str!("../../web/static/maintenance.js");
 
+const AUTOMATIC: &str = include_str!("automatic.js");
+const WORKER: &str = include_str!("automatic-worker.js");
+
 const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 fn content_type(name: &str) -> &'static str {
@@ -44,6 +47,19 @@ fn mark(web: &Path, branding: &str, language: &str) -> String {
 /// Sends a file of the page. An address that is no file is a transfer's (`/k3v9…`) or `/admin`: the page itself,
 /// which finds out what to show.
 pub fn send(req: Request, app: &App, path: &str) {
+    let automatic = app.settings.page.anonymous_uploads && app.settings.oidc.is_some();
+    if automatic && matches!(path, "/automatic.js" | "/automatic-worker.js") {
+        let worker = path == "/automatic-worker.js";
+        let mut response = Response::from_string(if worker { WORKER } else { AUTOMATIC })
+            .with_header(header("Content-Type", content_type(path))).with_header(header("Cache-Control", "no-store"));
+        if worker {
+            let origin = app.sessions.flow.authorization_origin().unwrap_or_default();
+            response = response.with_header(header("Content-Security-Policy", &format!("default-src 'none'; connect-src 'self' {origin}")));
+        }
+        respond(req, response);
+        return;
+    }
+    let automatic = automatic && path.trim_end_matches('/').is_empty();
     if path == "/maintenance.js" {
         respond(req, Response::from_string(MAINTENANCE).with_header(header("Content-Type", content_type(path))).with_header(header("Cache-Control", "no-store")));
         return;
@@ -75,7 +91,8 @@ pub fn send(req: Request, app: &App, path: &str) {
     };
     let index = name == "index.html";
     let language = app.settings.pinned_language.map_or("", |lang| lang.code());
-    let tag = format!("\"{}\"", if index { mark(&app.settings.web, &brand.stamp, language) } else { own });
+    let suffix = if automatic { "-automatic" } else { "" };
+    let tag = format!("\"{}{suffix}\"", if index { mark(&app.settings.web, &brand.stamp, language) } else { own });
     let same = asked(&req, "If-None-Match").is_some_and(|m| m.split(',').any(|t| t.trim().trim_start_matches("W/") == tag));
     let dress = |r: Response<Box<dyn std::io::Read + Send>>| {
         let r = r.with_header(header("ETag", &tag)).with_header(header("Cache-Control", "no-cache")).with_header(header("Vary", "Accept-Encoding"));
@@ -87,6 +104,7 @@ pub fn send(req: Request, app: &App, path: &str) {
     }
     if index {
         let html = std::fs::read_to_string(&file).unwrap_or_default()
+            .replace("/start.js?v=page", if automatic { "/automatic.js?v=page" } else { "/start.js?v=page" })
             .replace("{initial-language}", app.settings.pinned_language.unwrap_or_default().code())
             .replace("{pinned-language}", language)
             .replace("</body>", r#"<script type="module" src="/maintenance.js?v=page"></script></body>"#)

@@ -461,3 +461,53 @@ fn early_browser_login_can_run_without_a_shared_cookie() {
     assert_eq!(navigate("/abc", "").status, 200);
     assert_eq!(p.exchanges(), 1);
 }
+
+#[test]
+fn automatic_sign_in_uses_the_same_session_and_respects_sign_out() {
+    let p = provider();
+    p.inside.lock().unwrap().claims = json!({"groups":["transfer-admins"]});
+    let s = p.server_with(&[("ANONYMOUS_UPLOADS", "true")]);
+    let post = |state: Option<&str>, cookie: &str| s.ask("POST", "/api/automatic-sign-in", &[(HEADER, "1"), ("Cookie", cookie)], &serde_json::to_vec(&state).unwrap());
+    assert_eq!(s.ask("POST", "/api/automatic-sign-in", &[], b"null").status, 400);
+    let start = post(None, "");
+    let (at, state) = start.json::<(String, String)>();
+    assert_eq!(pairs(at.split_once('?').unwrap().1)["prompt"], "none");
+    let (callback, expected) = p.visit(&at);
+    assert_eq!(state, expected);
+    // A cross-site redirect need not carry the browser's SameSite=Lax cookie.
+    let reply = s.get(&callback);
+    assert!(reply.header("Location").is_empty() && cookies(&reply).is_empty());
+    assert_eq!(p.exchanges(), 0);
+    let session = cookies(&post(Some(&state), &cookies(&start)));
+    assert!(who(&s, &session).unwrap().admin);
+    assert!(!post(Some(&state), &cookies(&start)).json::<bool>());
+    assert!(!post(None, &session).json::<bool>());
+    let out = cookies(&s.ask("POST", "/api/sign-out", &[(HEADER, "1"), ("Cookie", &session)], b"null"));
+    assert!(!post(None, &out).json::<bool>());
+    let manual = get(&s, "/sign-in", &out);
+    assert!(!manual.header("Location")[0].contains("prompt="));
+    let back = get(&s, &p.visit(manual.header("Location")[0]).0, &format!("{out}; {}", cookies(&manual)));
+    assert!(signed_in(&s, &cookies(&back)));
+    assert!(back.header("Set-Cookie").iter().any(|c| c.contains("transfer-signed-out=") && c.contains("Max-Age=0")));
+}
+
+#[test]
+fn automatic_sign_in_fails_closed_without_a_matching_browser_and_code() {
+    let p = provider();
+    let disabled = p.server();
+    assert_ne!(disabled.ask("POST", "/api/automatic-sign-in", &[(HEADER, "1")], b"null").status, 200);
+    let s = p.server_with(&[("ANONYMOUS_UPLOADS", "true")]);
+    for outcome in ["login_required", "access_denied", "no_callback", "wrong_browser"] {
+        let start = s.ask("POST", "/api/automatic-sign-in", &[(HEADER, "1")], b"null");
+        let (at, state) = start.json::<(String, String)>();
+        let mut cookie = cookies(&start);
+        match outcome {
+            "no_callback" => {}
+            "wrong_browser" => { s.get(&p.visit(&at).0); cookie.clear(); }
+            error => { s.get(&format!("/oidc-callback?state={state}&error={error}")); }
+        }
+        let done = s.ask("POST", "/api/automatic-sign-in", &[(HEADER, "1"), ("Cookie", &cookie)], &serde_json::to_vec(&state).unwrap());
+        assert!(!done.json::<bool>() && cookies(&done).is_empty() && done.header("Location").is_empty());
+    }
+    assert_eq!(p.exchanges(), 0);
+}
