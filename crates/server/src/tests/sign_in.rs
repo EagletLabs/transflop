@@ -119,6 +119,7 @@ impl Provider {
 
     pub fn server_with(&self, more: &[(&str, &str)]) -> Running {
         let mut all = vec![("OIDC_ISSUER", self.at.as_str()), ("OIDC_CLIENT_ID", "transfer"), ("OIDC_CLIENT_SECRET", "ge&heim"), ("PUBLIC_URL", PUBLIC), ("OIDC_LOGIN_CLAIM", "name"), ("ADMIN_GROUP", "transfer-admins")];
+        all.retain(|(k, _)| !more.iter().any(|(other, _)| other == k));
         all.extend(more);
         serve(&all)
     }

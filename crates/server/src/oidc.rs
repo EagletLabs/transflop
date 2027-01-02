@@ -265,7 +265,7 @@ fn authorize(req: &Request, app: &App, oidc: &Oidc, to: &str, mode: Mode) -> Res
 /// A parent may only request "openid profile". Ask for our own scopes before
 /// creating a profile if the token cannot answer our group or directory checks.
 fn shared_claims_sufficient(app: &App, oidc: &Oidc, claims: &Value) -> bool {
-    if app.settings.admin_group.is_some()
+    if !app.settings.admin_groups.is_empty()
         && !claims["groups"].as_array().is_some_and(|groups| groups.iter().all(Value::is_string))
     {
         return false;
@@ -360,7 +360,7 @@ fn identify(app: &App, oidc: &Oidc, claims: Value, persist: bool) -> Result<(Per
         }
     }
     let ends = claims["exp"].as_f64().unwrap_or(0.0) as u64;
-    let mut who = person(&claims, oidc, app.settings.admin_group.as_deref()).ok_or((502, "the token doesn't say who it is about"))?;
+    let mut who = person(&claims, oidc, &app.settings.admin_groups).ok_or((502, "the token doesn't say who it is about"))?;
     // (Whoever isn't in it, or when it can't be asked, comes in as well: only what is for people chosen in it stays shut.)
     if let Some(d) = &app.directory {
         who.directory_names = d.use_display_name();
@@ -368,8 +368,8 @@ fn identify(app: &App, oidc: &Oidc, claims: Value, persist: bool) -> Result<(Per
         if d.join_provider() {
             let mut usernames = Vec::new();
             if verified_mail(&claims) {
-                let group = app.settings.admin_group.as_deref().filter(|_| app.settings.link_admin && !who.admin);
-                let linked = d.linked(&who.email, group).map_err(|_| (503, "directory linking is unavailable"))?;
+                let groups: &[String] = if app.settings.link_admin && !who.admin { &app.settings.admin_groups } else { &[] };
+                let linked = d.linked(&who.email, groups).map_err(|_| (503, "directory linking is unavailable"))?;
                 usernames = linked.usernames;
                 who.place = linked.place;
                 who.admin |= linked.admin;
@@ -605,13 +605,13 @@ fn verified_mail(claims: &Value) -> bool {
     email_verified(claims) && said(claims, "email").is_some_and(|mail| crate::mail::address(&mail).is_some())
 }
 
-fn person(claims: &Value, oidc: &Oidc, admin_group: Option<&str>) -> Option<Person> {
+fn person(claims: &Value, oidc: &Oidc, admin_groups: &[String]) -> Option<Person> {
     let subject = claims["sub"].as_str().filter(|s| !s.is_empty())?;
     let vouched = vouched(claims, oidc);
     let email = said(claims, "email").filter(|_| vouched).unwrap_or_default();
     let login = said(claims, &oidc.login_claim).filter(|_| vouched || oidc.login_claim != "email");
     let login = login.or_else(|| Some(email.clone()).filter(|e| !e.is_empty())).unwrap_or_else(|| subject.to_string());
-    let admin = admin_group.is_some_and(|g| claims["groups"].as_array().is_some_and(|all| all.iter().any(|one| one.as_str() == Some(g))));
+    let admin = claims["groups"].as_array().is_some_and(|all| all.iter().filter_map(Value::as_str).any(|one| admin_groups.iter().any(|g| g == one)));
     Some(Person {
         // (No issuer has a space in it: no two pairs give the same.)
         id: digest(&format!("{} {subject}", bare(&oidc.issuer))),
@@ -766,8 +766,9 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         }
     }
     agent(oidc.ca_file.as_deref()).map_err(|e| format!("TRANSFER_OIDC_CA_FILE: {e}"))?;
-    if settings.admin_group.is_none() {
-        warning!("TRANSFER_ADMIN_GROUP isn't set: nobody is an admin");
+    match settings.admin_groups.len() {
+        0 => warning!("TRANSFER_ADMIN_GROUP isn't set: nobody is an admin"),
+        n => info!("admin groups in TRANSFER_ADMIN_GROUP: {n}"),
     }
     Ok(())
 }
@@ -842,8 +843,20 @@ pub mod tests {
     }
 
     #[test]
+    fn any_of_several_admin_groups() {
+        let several = ["first", "second", "third"].map(String::from);
+        let admin = |groups: Value| person(&json!({ "sub": "1", "groups": groups }), &oidc(), &several).unwrap().admin;
+        for yes in [json!(["first"]), json!(["x", "third"]), json!([7, "second"])] {
+            assert!(admin(yes.clone()), "{yes}");
+        }
+        for no in [json!([]), json!(["x"]), json!(["First", "second2"]), json!(["first,second"]), json!("first")] {
+            assert!(!admin(no.clone()), "{no}");
+        }
+    }
+
+    #[test]
     fn who_someone_is() {
-        let of = |c: Value| person(&c, &oidc(), Some("transfer-admins"));
+        let of = |c: Value| person(&c, &oidc(), &["transfer-admins".to_string()]);
         let p = of(json!({ "sub": "1", "name": " Sam de Boer ", "email": "sam@example.com", "email_verified": true, "preferred_username": "sam", "groups": ["a", "transfer-admins"] })).unwrap();
         assert_eq!((p.name.as_str(), p.email.as_str(), p.login.as_str(), p.admin), ("Sam de Boer", "sam@example.com", "sam", true));
         let p = of(json!({ "sub": "1", "name": "sam.deboer@example.com", "email": "sam@example.com", "email_verified": "true" })).unwrap();
@@ -858,12 +871,12 @@ pub mod tests {
             c["email_verified"] = no.clone();
             let p = of(c.clone()).unwrap();
             assert_eq!((p.email.as_str(), p.login.as_str()), ("", "1"), "{no}");
-            assert_eq!(person(&c, &Oidc { login_claim: "email".into(), ..oidc() }, None).unwrap().login, "1");
+            assert_eq!(person(&c, &Oidc { login_claim: "email".into(), ..oidc() }, &[]).unwrap().login, "1");
             // Where addresses are trusted, only saying nothing at all is enough.
-            assert_eq!(person(&c, &trusting, None).unwrap().email.is_empty(), !no.is_null(), "{no}");
+            assert_eq!(person(&c, &trusting, &[]).unwrap().email.is_empty(), !no.is_null(), "{no}");
         }
         assert_eq!(of(silent.clone()).unwrap().email, "");
-        assert_eq!(person(&silent, &trusting, None).unwrap().login, "boss@example.com");
+        assert_eq!(person(&silent, &trusting, &[]).unwrap().login, "boss@example.com");
         // Not a name: never cut off into someone else's.
         assert_eq!(of(json!({ "sub": "1", "preferred_username": "sam\nx" })).unwrap().login, "1");
         assert_eq!(of(json!({ "sub": "1", "preferred_username": "a".repeat(MOST_CLAIM + 1) })).unwrap().login, "1");
@@ -872,9 +885,9 @@ pub mod tests {
         for groups in [json!(["transfer-admins2", "Transfer-Admins"]), json!("transfer-admins"), Value::Null] {
             assert!(!of(json!({ "sub": "1", "groups": groups })).unwrap().admin);
         }
-        assert!(!person(&json!({ "sub": "1", "groups": ["", "x"] }), &oidc(), None).unwrap().admin);
+        assert!(!person(&json!({ "sub": "1", "groups": ["", "x"] }), &oidc(), &[]).unwrap().admin);
         // Another provider's "1" is someone else.
-        assert_ne!(p.id, person(&json!({ "sub": "1" }), &Oidc { issuer: "https://other.example.com".into(), ..oidc() }, None).unwrap().id);
+        assert_ne!(p.id, person(&json!({ "sub": "1" }), &Oidc { issuer: "https://other.example.com".into(), ..oidc() }, &[]).unwrap().id);
     }
 
     #[test]

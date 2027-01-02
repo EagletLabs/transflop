@@ -132,7 +132,7 @@ If you deploy a separate web bundle, upgrade it with the server to include the n
 
 | Variable | Without it | What it does |
 | --- | --- | --- |
-| `TRANSFER_ADMIN_GROUP` | nobody is an admin | Whoever has this group in the claim `groups` is an admin, from their next sign-in on. |
+| `TRANSFER_ADMIN_GROUP` | nobody is an admin | One group, or several separated by commas: `a,b,c`. Whoever has any one of them in the claim `groups` is an admin, from their next sign-in on. Spaces around a name and empty entries are ignored, so a group whose name contains a comma cannot be used. |
 | `TRANSFER_OIDC_LOGIN_CLAIM` | `preferred_username` | The claim with someone's login name. Transfers can be for people by that name or their e-mail address. When it isn't there, the e-mail address is used, and else the subject. |
 | `TRANSFER_OIDC_TRUST_EMAIL` | `false` | An e-mail address counts only when the provider says it was checked: `email_verified` is true. `true`: also when it says nothing about it, as some providers do. **Only where people can't choose their own address.** An address the provider says wasn't checked never counts. |
 | `TRANSFER_OIDC_CA_FILE` | the public CAs | The certificate (PEM) of a private CA that made the provider's certificate. Only that one is trusted then. |
@@ -303,7 +303,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
 | `TRANSFER_LDAP_LINKED_NAMES` | none | Optional JSON object mapping verified email addresses to display names. Requires both linking and directory display names. Also accepts the `_FILE` form. |
-| `TRANSFER_LDAP_LINK_ADMIN` | `false` | Share admin access across verified links in Active Directory. Requires OIDC, `TRANSFER_LDAP_JOIN_PROVIDER=true` and `TRANSFER_ADMIN_GROUP`. |
+| `TRANSFER_LDAP_LINK_ADMIN` | `false` | Share admin access across verified links in Active Directory. Requires OIDC, `TRANSFER_LDAP_JOIN_PROVIDER=true` and `TRANSFER_ADMIN_GROUP`. Each group named there is looked up by itself (`sAMAccountName`, exactly one group); one that isn't found grants nothing and doesn't stop the others. |
 | `TRANSFER_LDAP_JOIN_PROVIDER` | `false` | [Link logins by verified email](#linking-logins-by-verified-email) within this installation. Requires `email` and `mail` below. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 

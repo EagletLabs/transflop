@@ -477,12 +477,13 @@ impl Directory {
 
     /// The caller has verified the OIDC email. Only filtered, complete, exact mail matches
     /// can grant recipient rights. Display-only searches never contribute an identifier.
-    pub fn linked(&self, email: &str, group: Option<&str>) -> Result<Linked, Why> {
+    pub fn linked(&self, email: &str, groups: &[String]) -> Result<Linked, Why> {
         let (entries, admin) = self.ask(|a| {
             let entries = a.by_mail(email)?;
-            let admin = group.filter(|_| entries.len() > 1).is_some_and(|g| {
+            // Any one of them. One that can't be checked grants nothing and doesn't stop the others.
+            let admin = entries.len() > 1 && groups.iter().enumerate().any(|(n, g)| {
                 a.admin_member(g, email, &entries).unwrap_or_else(|why| {
-                    warning!("linked admin access could not be verified: {why}");
+                    warning!("linked admin access could not be verified (admin group {} of {}): {why}", n + 1, groups.len());
                     false
                 })
             });
