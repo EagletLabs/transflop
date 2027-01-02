@@ -24,7 +24,7 @@ pub struct Settings {
     pub oidc: Option<Oidc>,
     /// None: no e-mail.
     pub smtp: Option<Smtp>,
-    /// Whoever is a member of one of them is an admin. None: nobody is.
+    /// Whoever is a member of one of them is an admin. Empty: nobody is.
     pub admin_groups: Vec<String>,
     pub link_admin: bool,
     /// For tests and building: everyone is this person (and whether they are an admin). Never together with `oidc`.
@@ -368,7 +368,12 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         return Err("TRANSFER_DEV_USER is only for tests: it can't be there together with TRANSFER_OIDC_ISSUER".into());
     }
     // Several groups are separated by commas, so no name can have one in it.
-    let admin_groups: Vec<String> = text("ADMIN_GROUP").iter().flat_map(|all| all.split(',')).map(str::trim).filter(|g| !g.is_empty()).map(String::from).collect();
+    let mut admin_groups: Vec<String> = Vec::new();
+    for group in text("ADMIN_GROUP").iter().flat_map(|all| all.split(',')).map(str::trim).filter(|g| !g.is_empty()) {
+        if !admin_groups.iter().any(|g| g == group) {
+            admin_groups.push(group.into());
+        }
+    }
     let link_admin = yes("LDAP_LINK_ADMIN")?;
     if link_admin && (!ldap.as_ref().is_some_and(|d| d.join_provider) || admin_groups.is_empty() || oidc.is_none()) {
         return Err("TRANSFER_LDAP_LINK_ADMIN requires OIDC, TRANSFER_LDAP_JOIN_PROVIDER and TRANSFER_ADMIN_GROUP".into());
@@ -507,6 +512,8 @@ mod tests {
         assert_eq!(of(" Transfer Admins "), ["Transfer Admins"]);
         assert_eq!(of("a,b,c"), ["a", "b", "c"]);
         assert_eq!(of(" a,, b ,"), ["a", "b"]);
+        // A name said again counts once; another spelling is another name.
+        assert_eq!(of("b,a, b ,A,a"), ["b", "a", "A"]);
         for none in ["", "  ", ",", " , ,"] {
             assert!(of(none).is_empty(), "{none:?}");
         }

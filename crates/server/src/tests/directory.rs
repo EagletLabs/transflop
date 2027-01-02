@@ -146,6 +146,18 @@ fn talk<S: Read + Write>(mut s: S, of: &Inside, tls: Tls, safe: bool) -> std::io
                     say(0x65, done(3))?;
                     continue;
                 }
+                // Admin groups of these names are answered badly.
+                let has = |w: &[u8]| body.windows(w.len()).any(|x| x == w);
+                if has(b"grp-refused") {
+                    say(0x65, done(50))?;
+                    continue;
+                }
+                if has(b"grp-silent") {
+                    continue;
+                }
+                if has(b"grp-hangup") {
+                    return Ok(None);
+                }
                 let people = of.people.lock().unwrap().clone();
                 let found: Vec<_> = people.iter().filter(|e| bound && fits(e, q[6].0, &q[6].1)).collect();
                 for e in found.iter().take(most) {
@@ -672,6 +684,26 @@ fn account_linking_is_opt_in_and_requires_complete_directory_results() {
 }
 
 #[test]
+fn linked_admin_needs_a_group_name_not_only_commas() {
+    let base = [("OIDC_ISSUER", "https://i.example"), ("OIDC_CLIENT_ID", "t"), ("OIDC_CLIENT_SECRET", "x"), ("PUBLIC_URL", "https://t.example"),
+        ("LDAP_ADDRESS", "ldaps://ad.example.com"), ("LDAP_BASE", "dc=x"), ("LDAP_JOIN_PROVIDER", "true"), ("LDAP_JOIN_CLAIM", "email"), ("LDAP_JOIN_ATTRIBUTE", "mail"), ("LDAP_LINK_ADMIN", "true")];
+    let of = |groups: Option<&str>| {
+        crate::config::read(|n| {
+            if n == "TRANSFER_ADMIN_GROUP" {
+                return groups.map(String::from);
+            }
+            base.iter().find(|(k, _)| n == format!("TRANSFER_{k}")).map(|(_, v)| v.to_string())
+        })
+        .map(|s| s.admin_groups.len())
+    };
+    for none in [None, Some(""), Some("  "), Some(","), Some(" , ,\t")] {
+        let said = of(none).unwrap_err();
+        assert!(said.contains("LINK_ADMIN requires"), "{said}");
+    }
+    assert_eq!((of(Some("a")), of(Some("a, b"))), (Ok(1), Ok(2)));
+}
+
+#[test]
 fn settings_that_cannot_be() {
     let base = [("LDAP_ADDRESS", "ldaps://ad.example.com"), ("LDAP_BASE", "dc=x")];
     let of = |more: &[(&str, &str)]| {
@@ -856,4 +888,35 @@ fn ad_suggestions_use_prefixes_and_keep_identity_checks_strict() {
     assert_eq!(sent(&s, &login, selected.clone()).err(), Some(Why::NoDirectory));
     f.inside.time_limit.store(false, Ordering::SeqCst);
     assert!(sent(&s, &login, selected).is_ok());
+}
+
+#[test]
+fn an_admin_group_that_goes_wrong_does_not_stop_the_next() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = linked_directory(&f);
+    vars.push(("LDAP_LINK_ADMIN", "true".into()));
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        for (name, dn) in [("good", "cn=good,dc=x"), ("nobody", "cn=nobody,dc=x")] {
+            people.push(vec![("objectClass", "group"), ("sAMAccountName", name), ("distinguishedName", dn)]);
+        }
+        people[0].push(("memberOf", "cn=good,dc=x"));
+    }
+    for (groups, want) in [
+        ("grp-refused,good", true),
+        ("grp-silent,good", true),
+        ("grp-hangup,good", true),
+        ("grp-hangup1,grp-hangup2,good", true),
+        // Never anyone by what went wrong.
+        ("grp-hangup", false),
+        ("nobody,grp-hangup", false),
+        ("grp-refused,grp-hangup,nobody", false),
+    ] {
+        let mut vars = vars.clone();
+        vars.push(("ADMIN_GROUP", groups.into()));
+        let s = p.server_with(&borrowed(&vars));
+        let claims = serde_json::json!({"sub":"noor2","email":"noor@example.com","email_verified":true,"groups":[]});
+        let cookie = come(&p, &s, claims, "");
+        assert_eq!(s.get_as(&cookie, "/api/me").json::<Me>().admin, want, "{groups}");
+    }
 }

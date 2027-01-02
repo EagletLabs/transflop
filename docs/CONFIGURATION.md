@@ -303,7 +303,7 @@ that person can. Without it names are typed, and compared with what the sign-in 
 | `TRANSFER_LDAP_USE_DISPLAY_NAME` | `false` | Use the configured directory name for signed-in users too. |
 | `TRANSFER_LDAP_DISPLAY_NAME_LOOKUPS` | none | Optional exact profile lookups, tried in order when no unique recipient identity is found. Requires `TRANSFER_LDAP_USE_DISPLAY_NAME=true`. |
 | `TRANSFER_LDAP_LINKED_NAMES` | none | Optional JSON object mapping verified email addresses to display names. Requires both linking and directory display names. Also accepts the `_FILE` form. |
-| `TRANSFER_LDAP_LINK_ADMIN` | `false` | Share admin access across verified links in Active Directory. Requires OIDC, `TRANSFER_LDAP_JOIN_PROVIDER=true` and `TRANSFER_ADMIN_GROUP`. Each group named there is looked up by itself (`sAMAccountName`, exactly one group); one that isn't found grants nothing and doesn't stop the others. |
+| `TRANSFER_LDAP_LINK_ADMIN` | `false` | Share admin access across verified links in Active Directory. Requires OIDC, `TRANSFER_LDAP_JOIN_PROVIDER=true` and `TRANSFER_ADMIN_GROUP`. Each group named there is looked up by itself (`sAMAccountName`, exactly one group); one that isn't found grants nothing and doesn't stop the others. The names are looked up one after another, so with a slow directory every extra name can add to the time a sign-in takes. |
 | `TRANSFER_LDAP_JOIN_PROVIDER` | `false` | [Link logins by verified email](#linking-logins-by-verified-email) within this installation. Requires `email` and `mail` below. |
 | `TRANSFER_LDAP_JOIN_CLAIM`, `TRANSFER_LDAP_JOIN_ATTRIBUTE` | `preferred_username`, `uid` | Someone who signs in is the one who has the value of this claim in this attribute. Active Directory: the claim that has the UPN, and `userPrincipalName`. **Only a claim that people can't change themselves, and no two have alike.** |
 
@@ -368,11 +368,11 @@ TRANSFER_LDAP_JOIN_ATTRIBUTE=mail
 - **Optional shared admin access** applies only where all accounts with one verified address belong to
   the same person. Never enable it for shared mailboxes, user-editable addresses or recycled addresses.
   With `TRANSFER_LDAP_LINK_ADMIN=true`, a verified link with multiple eligible directory IDs inherits
-  admin access if any of them currently belongs to the configured AD group, directly or through nesting.
-  Use an LDAP filter that excludes disabled users. The configured admin group must identify exactly one
-  group by `sAMAccountName` under the LDAP base and correspond to the same group as the OIDC claim.
-  The bind account must be able to read it. Missing, ambiguous or incomplete membership results grant
-  no inherited access. Direct OIDC group grants still work. Membership is checked at sign-in, never
+  admin access if any of them currently belongs to any of the configured AD groups, directly or through nesting.
+  Use an LDAP filter that excludes disabled users. Each configured admin group must identify exactly one
+  group by `sAMAccountName` under the LDAP base and correspond to the same group as in the OIDC claim.
+  The bind account must be able to read it. A group that is missing or ambiguous, or whose membership
+  results are incomplete, grants no inherited access. Direct OIDC group grants still work. Membership is checked at sign-in, never
   saved in the profile. Existing sessions retain access until sign-out, expiry or server restart.
 - With `TRANSFER_LDAP_USE_DISPLAY_NAME=true`, all linked logins use the same directory name.
   Transflop skips email-style and domain-qualified logins, prefers names with spaces or commas, and
