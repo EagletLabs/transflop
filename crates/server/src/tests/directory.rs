@@ -146,11 +146,24 @@ fn talk<S: Read + Write>(mut s: S, of: &Inside, tls: Tls, safe: bool) -> std::io
                     say(0x65, done(3))?;
                     continue;
                 }
+                // Admin groups of these names are answered badly.
+                let has = |w: &[u8]| body.windows(w.len()).any(|x| x == w);
+                if has(b"grp-refused") {
+                    say(0x65, done(50))?;
+                    continue;
+                }
+                if has(b"grp-silent") {
+                    continue;
+                }
+                if has(b"grp-hangup") {
+                    return Ok(None);
+                }
                 let people = of.people.lock().unwrap().clone();
                 let found: Vec<_> = people.iter().filter(|e| bound && fits(e, q[6].0, &q[6].1)).collect();
                 for e in found.iter().take(most) {
                     let one = |(k, _): &(&str, &str)| put(0x30, &[put(4, k.as_bytes()), put(0x31, &put(4, &value(e, k.as_bytes()).unwrap()))].concat());
-                    say(0x64, [put(4, b"cn=x,dc=x"), put(0x30, &e.iter().map(one).collect::<Vec<_>>().concat())].concat())?;
+                    let dn = value(e, b"distinguishedName").unwrap_or_else(|| b"cn=x,dc=x".to_vec());
+                    say(0x64, [put(4, &dn), put(0x30, &e.iter().map(one).collect::<Vec<_>>().concat())].concat())?;
                 }
                 say(0x65, done(if !bound { 50 } else if of.time_limit.load(Ordering::SeqCst) { 3 } else if found.len() > most { 4 } else { 0 }))?;
             }
@@ -657,17 +670,37 @@ fn account_linking_is_opt_in_and_requires_complete_directory_results() {
     let rows = s.post_as(&admin, "/api/admin/overview", &()).json::<Overview>().people;
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|p| p.usernames.is_empty()));
-    let place = d.linked("noor@example.com", None).unwrap().place;
+    let place = d.linked("noor@example.com", &[]).unwrap().place;
     assert!(!place.includes("objectguid:ff04"));
-    assert_eq!(d.linked("*@example.com", None).unwrap().place, Place::None);
+    assert_eq!(d.linked("*@example.com", &[]).unwrap().place, Place::None);
     {
         let mut people = f.inside.people.lock().unwrap();
         let another = people[0].clone();
         people.extend(vec![another; 35]);
     }
-    assert!(d.linked("noor@example.com", None).is_err());
+    assert!(d.linked("noor@example.com", &[]).is_err());
     f.away(true);
-    assert!(d.linked("noor@example.com", None).is_err());
+    assert!(d.linked("noor@example.com", &[]).is_err());
+}
+
+#[test]
+fn linked_admin_needs_a_group_name_not_only_commas() {
+    let base = [("OIDC_ISSUER", "https://i.example"), ("OIDC_CLIENT_ID", "t"), ("OIDC_CLIENT_SECRET", "x"), ("PUBLIC_URL", "https://t.example"),
+        ("LDAP_ADDRESS", "ldaps://ad.example.com"), ("LDAP_BASE", "dc=x"), ("LDAP_JOIN_PROVIDER", "true"), ("LDAP_JOIN_CLAIM", "email"), ("LDAP_JOIN_ATTRIBUTE", "mail"), ("LDAP_LINK_ADMIN", "true")];
+    let of = |groups: Option<&str>| {
+        crate::config::read(|n| {
+            if n == "TRANSFER_ADMIN_GROUP" {
+                return groups.map(String::from);
+            }
+            base.iter().find(|(k, _)| n == format!("TRANSFER_{k}")).map(|(_, v)| v.to_string())
+        })
+        .map(|s| s.admin_groups.len())
+    };
+    for none in [None, Some(""), Some("  "), Some(","), Some(" , ,\t")] {
+        let said = of(none).unwrap_err();
+        assert!(said.contains("LINK_ADMIN requires"), "{said}");
+    }
+    assert_eq!((of(Some("a")), of(Some("a, b"))), (Ok(1), Ok(2)));
 }
 
 #[test]
@@ -797,6 +830,33 @@ fn admin_membership_is_checked_for_verified_links_at_each_sign_in() {
 }
 
 #[test]
+fn any_of_several_admin_groups_counts_for_verified_links() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = linked_directory(&f);
+    vars.push(("LDAP_LINK_ADMIN", "true".into()));
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        // The first name isn't in the directory, the second is there twice, nobody is in the third.
+        for (name, dn) in [("twice", "cn=a,dc=x"), ("twice", "cn=b,dc=x"), ("empty", "cn=c,dc=x"), ("transfer-admins", "cn=x,dc=x")] {
+            people.push(vec![("objectClass", "group"), ("sAMAccountName", name), ("distinguishedName", dn)]);
+        }
+        people[0].push(("memberOf", "cn=x,dc=x"));
+    }
+    let admin = |groups: &str, claimed: &[&str]| {
+        let mut vars = vars.clone();
+        vars.push(("ADMIN_GROUP", groups.into()));
+        let s = p.server_with(&borrowed(&vars));
+        let claims = serde_json::json!({"sub":"noor2","email":"noor@example.com","email_verified":true,"groups":claimed});
+        let cookie = come(&p, &s, claims, "");
+        s.get_as(&cookie, "/api/me").json::<Me>().admin
+    };
+    assert!(admin("missing,twice, ,empty,Transfer-Admins", &[]));
+    assert!(!admin("missing,twice,empty", &[]));
+    // By the claim alone, also when the others aren't in the directory.
+    assert!(admin("missing,from-the-token", &["from-the-token"]));
+}
+
+#[test]
 fn ad_suggestions_use_prefixes_and_keep_identity_checks_strict() {
     let f = directory(Tls::None, "localhost");
     f.inside.reject_scans.store(true, Ordering::SeqCst);
@@ -823,9 +883,40 @@ fn ad_suggestions_use_prefixes_and_keep_identity_checks_strict() {
     let partial = s.post_as(&login, "/api/people", &query).json::<Colleagues>();
     assert!(partial.more && partial.people.len() == 2);
     assert_eq!(s.post_as(&login, "/api/people", &Search { text: "nobody".into() }).why(), Why::NoDirectory);
-    assert!(s.app.directory.as_ref().unwrap().linked("noor@example.com", None).is_err());
+    assert!(s.app.directory.as_ref().unwrap().linked("noor@example.com", &[]).is_err());
     let selected = vec![Whom::Known(partial.people[0].clone())];
     assert_eq!(sent(&s, &login, selected.clone()).err(), Some(Why::NoDirectory));
     f.inside.time_limit.store(false, Ordering::SeqCst);
     assert!(sent(&s, &login, selected).is_ok());
+}
+
+#[test]
+fn an_admin_group_that_goes_wrong_does_not_stop_the_next() {
+    let (p, f) = (provider(), directory(Tls::None, "localhost"));
+    let mut vars = linked_directory(&f);
+    vars.push(("LDAP_LINK_ADMIN", "true".into()));
+    {
+        let mut people = f.inside.people.lock().unwrap();
+        for (name, dn) in [("good", "cn=good,dc=x"), ("nobody", "cn=nobody,dc=x")] {
+            people.push(vec![("objectClass", "group"), ("sAMAccountName", name), ("distinguishedName", dn)]);
+        }
+        people[0].push(("memberOf", "cn=good,dc=x"));
+    }
+    for (groups, want) in [
+        ("grp-refused,good", true),
+        ("grp-silent,good", true),
+        ("grp-hangup,good", true),
+        ("grp-hangup1,grp-hangup2,good", true),
+        // Never anyone by what went wrong.
+        ("grp-hangup", false),
+        ("nobody,grp-hangup", false),
+        ("grp-refused,grp-hangup,nobody", false),
+    ] {
+        let mut vars = vars.clone();
+        vars.push(("ADMIN_GROUP", groups.into()));
+        let s = p.server_with(&borrowed(&vars));
+        let claims = serde_json::json!({"sub":"noor2","email":"noor@example.com","email_verified":true,"groups":[]});
+        let cookie = come(&p, &s, claims, "");
+        assert_eq!(s.get_as(&cookie, "/api/me").json::<Me>().admin, want, "{groups}");
+    }
 }

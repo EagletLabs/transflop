@@ -126,6 +126,17 @@ fn shared_login_needs_the_claims_used_for_admin_and_directory_linking() {
     let local = response.header("Set-Cookie")[0].split(';').next().unwrap();
     let me: Value = s.get_as(&format!("{local}; {parent}"), "/api/me").json();
     assert_eq!(me["admin"], false);
+    // Any one of several groups, also by the parent's token.
+    for (groups, admin) in [("other, admins", true), ("other,another", false)] {
+        let mut several = vars.clone();
+        several.retain(|(k, _)| *k != "ADMIN_GROUP");
+        several.push(("ADMIN_GROUP", groups));
+        let s = serve(&several);
+        let (response, parent) = login(&s, "no_verification");
+        let local = response.header("Set-Cookie")[0].split(';').next().unwrap();
+        let me: Value = s.get_as(&format!("{local}; {parent}"), "/api/me").json();
+        assert_eq!(me["admin"], admin, "{groups}");
+    }
 
     vars.retain(|(k, _)| *k != "ADMIN_GROUP");
     assert_eq!(

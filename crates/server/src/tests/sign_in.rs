@@ -119,6 +119,7 @@ impl Provider {
 
     pub fn server_with(&self, more: &[(&str, &str)]) -> Running {
         let mut all = vec![("OIDC_ISSUER", self.at.as_str()), ("OIDC_CLIENT_ID", "transfer"), ("OIDC_CLIENT_SECRET", "ge&heim"), ("PUBLIC_URL", PUBLIC), ("OIDC_LOGIN_CLAIM", "name"), ("ADMIN_GROUP", "transfer-admins")];
+        all.retain(|(k, _)| !more.iter().any(|(other, _)| other == k));
         all.extend(more);
         serve(&all)
     }
@@ -568,7 +569,8 @@ fn sign_in_test_is_gated_localized_and_never_uses_the_normal_session() {
             assert!(String::from_utf8_lossy(&page.body).contains("TRANSFER_OIDC_PASSIVE_ADFS_URL"));
         }
     }
-    let s = p.server_with(&[anon, pin]);
+    // Several admin groups, and theirs isn't the first.
+    let s = p.server_with(&[anon, pin, ("ADMIN_GROUP", "other,transfer-admins")]);
     for lang in transflop_shared::lang::Lang::ALL {
         let cookie = format!("lang={}", lang.code());
         let page = s.get_as(&cookie, "/sign-in-test");

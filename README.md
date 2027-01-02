@@ -53,6 +53,8 @@ docker run -d -p 8080:8080 -v transfer-data:/data -v /etc/transflop:/run/transfe
   ghcr.io/eagletlabs/transflop:0.1.21
 ```
 
+`TRANSFER_ADMIN_GROUP` can name several groups separated by commas (`a,b,c`); a member of any one is an admin. A group name containing a comma can no longer be used.
+
 Use an HTTPS reverse proxy. See the [configuration guide](docs/CONFIGURATION.md) for the OIDC callback URL and production settings.
 
 ## Working on it

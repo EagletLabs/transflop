@@ -190,6 +190,31 @@ impl Asking<'_> {
         Ok(!members.is_empty())
     }
 
+    /// Any one of them. One that can't be checked grants nothing and doesn't stop the others.
+    fn any_admin_member(&mut self, groups: &[String], email: &str, linked: &[Entry]) -> bool {
+        for (n, group) in groups.iter().enumerate() {
+            match self.admin_member(group, email, linked) {
+                Ok(true) => return true,
+                Ok(false) => {}
+                Err(why) => {
+                    let which = if groups.len() > 1 { format!(" (admin group {} of {})", n + 1, groups.len()) } else { String::new() };
+                    warning!("linked admin access could not be verified{which}: {why}");
+                    // A connection that was lost would fail the other names too: connect again for them.
+                    if n + 1 < groups.len() && self.conn.is_closed() {
+                        match self.of.connect() {
+                            Ok(again) => *self = again,
+                            Err(why) => {
+                                warning!("linked admin access could not be verified for the other admin groups: {why}");
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Those this finds among who can be chosen, `most` at most; and whether there are more.
     fn find(&mut self, filter: &str, most: usize) -> Result<(Vec<Entry>, bool), &'static str> {
         self.lookup(filter, most, Lookup::Standard)
@@ -477,15 +502,10 @@ impl Directory {
 
     /// The caller has verified the OIDC email. Only filtered, complete, exact mail matches
     /// can grant recipient rights. Display-only searches never contribute an identifier.
-    pub fn linked(&self, email: &str, group: Option<&str>) -> Result<Linked, Why> {
+    pub fn linked(&self, email: &str, groups: &[String]) -> Result<Linked, Why> {
         let (entries, admin) = self.ask(|a| {
             let entries = a.by_mail(email)?;
-            let admin = group.filter(|_| entries.len() > 1).is_some_and(|g| {
-                a.admin_member(g, email, &entries).unwrap_or_else(|why| {
-                    warning!("linked admin access could not be verified: {why}");
-                    false
-                })
-            });
+            let admin = entries.len() > 1 && a.any_admin_member(groups, email, &entries);
             Ok((entries, admin))
         })?;
         if entries.is_empty() {

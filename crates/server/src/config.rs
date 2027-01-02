@@ -24,8 +24,8 @@ pub struct Settings {
     pub oidc: Option<Oidc>,
     /// None: no e-mail.
     pub smtp: Option<Smtp>,
-    /// Whoever is a member is an admin. None: nobody is.
-    pub admin_group: Option<String>,
+    /// Whoever is a member of one of them is an admin. Empty: nobody is.
+    pub admin_groups: Vec<String>,
     pub link_admin: bool,
     /// For tests and building: everyone is this person (and whether they are an admin). Never together with `oidc`.
     pub dev_user: Option<(String, bool)>,
@@ -367,8 +367,15 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
     if oidc.is_some() && dev_user.is_some() {
         return Err("TRANSFER_DEV_USER is only for tests: it can't be there together with TRANSFER_OIDC_ISSUER".into());
     }
+    // Several groups are separated by commas, so no name can have one in it.
+    let mut admin_groups: Vec<String> = Vec::new();
+    for group in text("ADMIN_GROUP").iter().flat_map(|all| all.split(',')).map(str::trim).filter(|g| !g.is_empty()) {
+        if !admin_groups.iter().any(|g| g == group) {
+            admin_groups.push(group.into());
+        }
+    }
     let link_admin = yes("LDAP_LINK_ADMIN")?;
-    if link_admin && (!ldap.as_ref().is_some_and(|d| d.join_provider) || text("ADMIN_GROUP").is_none() || oidc.is_none()) {
+    if link_admin && (!ldap.as_ref().is_some_and(|d| d.join_provider) || admin_groups.is_empty() || oidc.is_none()) {
         return Err("TRANSFER_LDAP_LINK_ADMIN requires OIDC, TRANSFER_LDAP_JOIN_PROVIDER and TRANSFER_ADMIN_GROUP".into());
     }
     let pinned_language = text("PINNED_LANGUAGE").map(|code| {
@@ -404,7 +411,7 @@ pub fn read(get: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
         downloaded_hook: hook("DOWNLOADED_WEBHOOK")?,
         oidc,
         smtp,
-        admin_group: text("ADMIN_GROUP"),
+        admin_groups,
         dev_user,
         key_file: text("ENCRYPTION_KEY_FILE").map(Into::into),
         old_key_file: text("ENCRYPTION_OLD_KEY_FILE").map(Into::into),
@@ -496,6 +503,21 @@ mod tests {
             let said = of(&[base, (k, v)]).err().unwrap();
             assert!(said.contains(k) && !said.contains("secret-word"), "{said}");
         }
+    }
+
+    #[test]
+    fn admin_groups_are_separated_by_commas() {
+        let of = |v: &str| with(&[("TRANSFER_ADMIN_GROUP", v)]).unwrap().admin_groups;
+        assert_eq!(of("transfer-admins"), ["transfer-admins"]);
+        assert_eq!(of(" Transfer Admins "), ["Transfer Admins"]);
+        assert_eq!(of("a,b,c"), ["a", "b", "c"]);
+        assert_eq!(of(" a,, b ,"), ["a", "b"]);
+        // A name said again counts once; another spelling is another name.
+        assert_eq!(of("b,a, b ,A,a"), ["b", "a", "A"]);
+        for none in ["", "  ", ",", " , ,"] {
+            assert!(of(none).is_empty(), "{none:?}");
+        }
+        assert!(with(&[]).unwrap().admin_groups.is_empty());
     }
 
     #[test]
