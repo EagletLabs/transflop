@@ -132,7 +132,7 @@ If you deploy a separate web bundle, upgrade it with the server to include the n
 
 | Variable | Without it | What it does |
 | --- | --- | --- |
-| `TRANSFER_ADMIN_GROUP` | nobody is an admin | One group, or several separated by commas: `a,b,c`. Whoever has any one of them in the claim `groups` is an admin, from their next sign-in on. Spaces around a name and empty entries are ignored, so a group whose name contains a comma cannot be used. |
+| `TRANSFER_ADMIN_GROUP` | nobody is an admin | One group, or several separated by commas: `a,b,c`. Whoever has any one of them in the claim `groups` is an admin, from their next sign-in on. Spaces around a name and empty entries are ignored. The value is split at every comma, so a group whose name contains a comma can no longer be used. |
 | `TRANSFER_OIDC_LOGIN_CLAIM` | `preferred_username` | The claim with someone's login name. Transfers can be for people by that name or their e-mail address. When it isn't there, the e-mail address is used, and else the subject. |
 | `TRANSFER_OIDC_TRUST_EMAIL` | `false` | An e-mail address counts only when the provider says it was checked: `email_verified` is true. `true`: also when it says nothing about it, as some providers do. **Only where people can't choose their own address.** An address the provider says wasn't checked never counts. |
 | `TRANSFER_OIDC_CA_FILE` | the public CAs | The certificate (PEM) of a private CA that made the provider's certificate. Only that one is trusted then. |

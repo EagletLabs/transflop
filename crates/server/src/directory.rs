@@ -483,7 +483,8 @@ impl Directory {
             // Any one of them. One that can't be checked grants nothing and doesn't stop the others.
             let admin = entries.len() > 1 && groups.iter().enumerate().any(|(n, g)| {
                 a.admin_member(g, email, &entries).unwrap_or_else(|why| {
-                    warning!("linked admin access could not be verified (admin group {} of {}): {why}", n + 1, groups.len());
+                    let which = if groups.len() > 1 { format!(" (admin group {} of {})", n + 1, groups.len()) } else { String::new() };
+                    warning!("linked admin access could not be verified{which}: {why}");
                     false
                 })
             });
